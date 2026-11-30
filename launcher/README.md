@@ -1,7 +1,8 @@
 # Mirror's Edge launcher
 
 A small Switch homebrew app that sets up the game's files and then starts `mirrorsedge-nx.nro`. It reads the
-player's own copy of the game: a disc image or an extracted disc. It updates itself from this repository's releases.
+player's own copy of the game: a disc image or an extracted disc. It updates itself from this repository's releases,
+and the game's build from your PC on the same network.
 
 Its pictures are in `romfs/`, built into the NRO:
 - `background.jpg`: the right part of a screenshot of this port running (the city, no character).
@@ -39,6 +40,31 @@ downloads the NRO next to itself (`.new`), checks that it is an NRO, puts it in 
 On the Switch the connection is checked against the console's own certificate store. Without a network the check just
 says so.
 
+## Game updates from your PC
+
+The game NRO and its settings are made from the game, so they are never in the releases. `game_server.py` (Python 3,
+standard library only) serves a build from your PC to the launcher on the same network:
+
+```
+./game_server.py publish build/mirrorsedge-nx.nro mirrorsedge.toml \
+    my/Coalesced.ini:game_root/TdGame/Config/Xenon/Cooked/Coalesced.ini
+./game_server.py serve
+```
+
+`publish` copies the files into `~/.local/share/mirrorsedge-nx-game-server/` (`--dir` for another) and names the
+build by the time (`--version` for a name of your own); `FILE:PATH` puts a file at that path in
+`sdmc:/switch/mirrorsedge-nx/`, plain `FILE` at its own name. Each publish is a whole build: files left out are not
+offered any more (the launcher leaves the ones on the card alone). `serve` answers the launcher's broadcast on UDP port
+8765 and serves the files over HTTP on the same port. Anyone on your network can download the build while it runs.
+
+When the menu opens, the launcher looks for the server, and Check for game updates becomes Update game when the build
+there is not the one on the card (`switch/mirrorsedge-nx/game_build.txt` says which one is). Update game downloads every
+file next to the one it replaces (`.new`), checks its size (and that an NRO is one), and only when all are there puts
+them in place. A failure or B leaves the old build as it was. If the broadcast doesn't get through (some routers keep
+Wi-Fi and wired devices apart), put the PC's address in `switch/mirrorsedge-launcher/game_server.txt`, for example
+`http://192.168.1.20:8765/`. Autoplay skips the menu, so it doesn't look for game updates: press B on the start
+screen.
+
 To start the launcher from a HOME menu forwarder that sphaira made for `mirrorsedge-nx.nro` (and keep that title's
 clock profile and NPDM), point the forwarder at the launcher with Atmosphere's LayeredFS: put two files in
 `sdmc:/atmosphere/contents/<forwarder's title id>/romfs/`, `nextNroPath` and `nextArgv`, each holding
@@ -50,7 +76,8 @@ Another release's executable has different code and data, so the NRO would not r
 ## Build
 
 - Switch: `make` (devkitPro with libnx, switch-sdl2, switch-sdl2_image, switch-sdl2_ttf and switch-curl). The
-  version is `APP_VERSION` in the Makefile; a release is tagged `launcher-v<version>`. A console test build
+  version is `APP_VERSION` in the Makefile (`make clean` after changing it: make does not rebuild for it); a release is
+  tagged `launcher-v<version>`. A console test build
   that sets up its own folder instead of the real one: `make DEFINES='-DLAUNCHER_GAME_DIR=\"switch/<folder>/\"'`.
 - Linux, for testing: `make linux` gives `build-linux/mirrorsedge-launcher` (run it from this folder, it reads
   `romfs/`; it needs libcurl). `--sd DIR` stands in for the SD card, `--self FILE` is the NRO an update replaces

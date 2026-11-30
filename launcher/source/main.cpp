@@ -264,6 +264,9 @@ struct App {
   bool autoplay = false;   // its autoplay
   uint32_t work_start = 0;  // the install's, the update's or the start screen's start
   Update update;
+  Update game{Update::kGame};  // the game's build, from the PC
+  Update* running = nullptr;   // the update on the Updating screen
+  std::string game_server;     // game_server.txt beside the launcher: the PC's address (when no broadcast gets there)
   std::string self;  // this NRO (the update goes over it)
   std::string next;  // the NRO hbloader starts when this one exits: the game, or this one after an update
 };
@@ -313,14 +316,24 @@ std::string UpdateLabel(const App& a) {
   }
 }
 
+std::string GameLabel(const App& a) {
+  switch (a.game.state()) {
+    case Update::kChecking: return "CHECKING FOR A BUILD";
+    case Update::kFound: return "UPDATE GAME";
+    default: return "CHECK FOR GAME UPDATES";
+  }
+}
+
 std::vector<Item> MainItems(const App& a) {
   return {{"PLAY", a.installed.ready() && a.full_ram},
+          {GameLabel(a), a.game.state() != Update::kChecking},
           {"SET UP GAME FILES"},
           {"AUTOPLAY"},
           {UpdateLabel(a), a.update.state() != Update::kChecking},
           {"EXIT"}};
 }
-enum MainRow { kRowPlay, kRowSetUp, kRowAutoplay, kRowUpdate, kRowExit };
+enum MainRow { kRowPlay, kRowGame, kRowSetUp, kRowAutoplay, kRowUpdate, kRowExit };
+constexpr float kMainTop = 220, kMainRow = 52;
 
 // launcher.ini beside the launcher: autoplay = true starts the game by itself when its files are ready.
 bool ReadAutoplay(const std::string& path) {
@@ -391,6 +404,21 @@ void Switch(float x, float y, bool on, bool on_red) {
   Circle(on ? x + 39 : x + 13, y + 13, 10, knob);
 }
 
+std::string GameLine(const App& a) {
+  std::string pc = a.game.url();  // http://<address>:<port>/ -> <address>:<port>
+  if (pc.rfind("http://", 0) == 0) pc = pc.substr(7);
+  if (!pc.empty() && pc.back() == '/') pc.pop_back();
+  switch (a.game.state()) {
+    case Update::kChecking: return "Looking for the game server on your network...";
+    case Update::kUpToDate: return "Game build " + a.game.version() + " is installed, the newest on " + pc + ".";
+    case Update::kFound:
+      return "Build " + a.game.version() + " is on " + pc + ": A downloads it (" + Size(a.game.total_bytes()) + ").";
+    case Update::kDone: return "Game build " + a.game.version() + " is in place.";
+    case Update::kFailed: return "Game update: " + a.game.message() + ".";
+    default: return "";
+  }
+}
+
 std::string UpdateLine(const App& a) {
   const std::string mine = std::string("Launcher ") + LAUNCHER_VERSION + ". ";
   switch (a.update.state()) {
@@ -405,8 +433,8 @@ std::string UpdateLine(const App& a) {
 void DrawMain(App& a) {
   Header("MIRROR'S EDGE");
   const auto items = MainItems(a);
-  const float y = Menu(a, items, 220);
-  Switch(468, 220 + 58 * kRowAutoplay + 10, a.autoplay, a.row == kRowAutoplay);
+  const float y = Menu(a, items, kMainTop, kMainRow);
+  Switch(468, kMainTop + kMainRow * kRowAutoplay + 7, a.autoplay, a.row == kRowAutoplay);
   float ty = y + 26;
   Circle(88, ty + 11, 6, a.installed.ready() ? Color{46, 160, 90} : kRed);
   const std::string line = InstalledLine(a);
@@ -418,6 +446,7 @@ void DrawMain(App& a) {
          80, ty, 18, false, kRed, 0, 480);
   else if (const std::string note = a.row == kRowAutoplay && a.note.empty() ? kAutoplayHelp
                                     : a.row == kRowUpdate                  ? UpdateLine(a)
+                                    : a.row == kRowGame                    ? GameLine(a)
                                                                            : a.note;
            !note.empty())
     Draw(note, 80, ty, 18, false, kGrey, 0, 480);
@@ -522,8 +551,9 @@ void DrawWorking(App& a) {
 }
 
 void DrawUpdating(App& a) {
-  DrawProgress(a, "UPDATING", a.update.done_bytes(), a.update.total_bytes(),
-               "mirrorsedge-launcher.nro " + a.update.version());
+  const Update& u = *a.running;
+  DrawProgress(a, "UPDATING", u.done_bytes(), u.total_bytes(),
+               (&u == &a.game ? "Game build " : "mirrorsedge-launcher.nro ") + u.version());
 }
 
 void DrawResult(App& a) {
@@ -547,7 +577,7 @@ void Act(App& a, Action act) {
     return;
   }
   if (a.screen == Screen::kUpdating) {
-    if (act == kBack) a.update.Stop();
+    if (act == kBack) a.running->Stop();
     return;
   }
   std::vector<Item> items;
@@ -577,7 +607,8 @@ void Act(App& a, Action act) {
     return;
   }
   if (act == kBack) {
-    if (a.screen == Screen::kSources || a.screen == Screen::kResult) go(Screen::kMain, a.installed.ready() ? 0 : 1);
+    if (a.screen == Screen::kSources || a.screen == Screen::kResult)
+      go(Screen::kMain, a.installed.ready() ? kRowPlay : kRowSetUp);
     if (a.screen == Screen::kConfirm) go(Screen::kSources, a.source);
     return;
   }
@@ -599,13 +630,18 @@ void Act(App& a, Action act) {
           a.note = "Can't write " + a.settings;
         }
       }
-      if (a.row == kRowUpdate) {
-        if (a.update.state() == Update::kFound) {
-          a.update.Download(a.self);
+      if (a.row == kRowUpdate || a.row == kRowGame) {
+        Update& u = a.row == kRowGame ? a.game : a.update;
+        a.note.clear();
+        if (u.state() == Update::kFound) {
+          u.Download(a.self);
+          a.running = &u;
           a.work_start = SDL_GetTicks();
           go(Screen::kUpdating, 0);
+        } else if (&u == &a.game) {
+          u.Check(a.paths.game_dir, a.game_server);
         } else {
-          a.update.Check();
+          u.Check();
         }
       }
       if (a.row == kRowExit) a.quit = true;
@@ -618,7 +654,7 @@ void Act(App& a, Action act) {
         Rescan(a);
         a.row = std::min(a.row, int(a.sources.size()));
       } else {
-        go(Screen::kMain, a.installed.ready() ? 0 : 1);
+        go(Screen::kMain, a.installed.ready() ? kRowPlay : kRowSetUp);
       }
       break;
     case Screen::kConfirm:
@@ -632,7 +668,7 @@ void Act(App& a, Action act) {
       break;
     case Screen::kResult:
       if (a.row == 0) a.play = true;
-      else go(Screen::kMain, a.installed.ready() ? 0 : 1);
+      else go(Screen::kMain, a.installed.ready() ? kRowPlay : kRowSetUp);
       break;
     case Screen::kStart: case Screen::kWorking: case Screen::kUpdating: break;
   }
@@ -647,7 +683,14 @@ void DrawFrame(App& a) {
     a.screen = Screen::kResult, a.row = a.install.ok() ? 0 : 1, a.bar_y = -1;
   }
   if (a.screen == Screen::kStart && SDL_GetTicks() - a.work_start >= kStartMs) a.play = true;
-  if (a.screen == Screen::kUpdating && !a.update.busy()) {
+  if (a.screen == Screen::kUpdating && !a.running->busy() && a.running == &a.game) {
+    // Done: on PLAY, with the line saying so. Stopped: on the game's row, which says why (A checks again).
+    const bool done = a.game.state() == Update::kDone;
+    a.installed = CheckInstalled(a.paths);
+    a.note = done ? GameLine(a) : "";
+    a.screen = Screen::kMain, a.row = done && a.installed.ready() && a.full_ram ? kRowPlay : kRowGame, a.bar_y = -1;
+  }
+  if (a.screen == Screen::kUpdating && !a.running->busy()) {
     if (a.update.state() == Update::kDone && a.full_ram) {
       a.next = a.self, a.quit = true;  // the new launcher starts
     } else {
@@ -739,6 +782,13 @@ int main(int argc, char** argv) {
   a.self = !self.empty() ? self : a.paths.sd + "switch/mirrorsedge-launcher/mirrorsedge-launcher.nro";
   a.settings = a.paths.sd + "switch/mirrorsedge-launcher/launcher.ini";
   a.autoplay = ReadAutoplay(a.settings);
+  if (FILE* f = std::fopen((a.paths.sd + "switch/mirrorsedge-launcher/game_server.txt").c_str(), "rb")) {
+    char line[256] = {};
+    if (std::fgets(line, sizeof(line), f))
+      for (const char* c = line; *c; ++c)
+        if (!std::isspace((unsigned char)*c)) a.game_server += *c;
+    std::fclose(f);
+  }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0 || TTF_Init() != 0) {
     std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -759,7 +809,7 @@ int main(int argc, char** argv) {
 #endif
 
   a.installed = CheckInstalled(a.paths);  // the sources are found when Set up game files is chosen
-  a.row = a.installed.ready() && a.full_ram ? 0 : 1;
+  a.row = a.installed.ready() && a.full_ram ? kRowPlay : kRowSetUp;
   if (a.autoplay && a.full_ram && a.installed.ready()) a.screen = Screen::kStart, a.work_start = SDL_GetTicks();
   if (a.installed.xex == XexCheck::kMissing) a.note = "Choose Set up game files to start.";
 
@@ -767,6 +817,7 @@ int main(int argc, char** argv) {
   while (!a.play && !a.quit) {
     // The update check starts with the menu (never on autoplay's start screen, which goes straight to the game).
     if (a.screen != Screen::kStart && a.update.state() == Update::kIdle) a.update.Check();
+    if (a.screen != Screen::kStart && a.game.state() == Update::kIdle) a.game.Check(a.paths.game_dir, a.game_server);
     Action act = kNone;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -793,7 +844,7 @@ int main(int argc, char** argv) {
     if (!script.empty() && step < script.size()) {
       const std::string& s = script[step];
       if (s == "wait") {
-        if (a.screen != Screen::kWorking && !a.update.busy()) ++step;
+        if (a.screen != Screen::kWorking && !a.update.busy() && !a.game.busy()) ++step;
       } else {
         act = s == "up" ? kUp : s == "down" ? kDown : s == "a" ? kAccept : s == "b" ? kBack : kNone;
         ++step;
@@ -826,7 +877,8 @@ int main(int argc, char** argv) {
   }
 
   a.install.Cancel();
-  a.update.Stop();  // its thread ends before the sockets do (and before hbloader loads the next NRO)
+  a.update.Stop();  // their threads end before the sockets do (and before hbloader loads the next NRO)
+  a.game.Stop();
   ClearText();
   if (g_bg) SDL_DestroyTexture(g_bg);
   if (g_shot) SDL_DestroyTexture(g_shot);

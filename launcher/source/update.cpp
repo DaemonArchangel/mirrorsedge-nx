@@ -1,13 +1,24 @@
-// Mirror's Edge launcher: its own update (update.h). GitHub answers the latest release's download URL with a redirect
-// to /releases/download/<tag>/<asset>: the tag gives the version without the API. On the Switch libcurl uses the
-// system's TLS service, which checks the certificates against the console's own store.
+// Mirror's Edge launcher: its own update and the game's (update.h).
+// The launcher: GitHub answers the latest release's download URL with a redirect to /releases/download/<tag>/<asset>,
+// so the tag gives the version without the API. On the Switch libcurl uses the system's TLS service, which checks the
+// certificates against the console's own store.
+// The game: launcher/game_server.py on the PC answers a UDP broadcast on port 8765 with its HTTP port and serves
+// manifest.txt ("version <build>", then "file <size> <path>" lines, paths in switch/mirrorsedge-nx/) and those files.
 #include "update.h"
 
+#include <arpa/inet.h>
 #include <curl/curl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <sstream>
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -18,6 +29,10 @@ namespace {
 constexpr const char* kLatest =
     "https://github.com/etonedemid/mirrorsedge-nx/releases/latest/download/mirrorsedge-launcher.nro";
 constexpr const char* kTagPath = "/releases/download/launcher-v";
+constexpr uint16_t kGamePort = 8765;
+constexpr const char* kAsk = "mirrorsedge-nx game server?";
+constexpr const char* kAnswer = "mirrorsedge-nx game server ";  // then the HTTP port
+constexpr const char* kBuildFile = "game_build.txt";             // in the game's folder: the build there
 
 int Progress(void* p, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t);
 
@@ -50,18 +65,109 @@ bool LooksLikeNro(const std::string& path) {
   return read && std::memcmp(h + 0x10, "NRO0", 4) == 0 && want > 0 && size >= long(want);
 }
 
-}  // namespace
-
-namespace {
 int Progress(void* p, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t) {
   return Update::OnProgress(p, total, now) ? 0 : 1;
 }
+
+// Not online: why (a name lookup or a connection without a network can take a while to give up).
+std::string Offline() {
+#ifdef __SWITCH__
+  NifmInternetConnectionStatus status = NifmInternetConnectionStatus_ConnectingUnknown1;
+  if (R_FAILED(nifmInitialize(NifmServiceType_User))) return "no network service";
+  const bool online = R_SUCCEEDED(nifmGetInternetConnectionStatus(nullptr, nullptr, &status)) &&
+                      status == NifmInternetConnectionStatus_Connected;
+  nifmExit();
+  if (!online) return "not connected to the internet";
+#endif
+  return "";
+}
+
+// The PC's game server: a broadcast to the whole network (and on the Switch to its own subnet's broadcast address
+// too), the first answer. Empty when none answers in about 1.5 s.
+std::string FindGameServer(const std::atomic<bool>& cancel) {
+  const int s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s < 0) return "";
+  const int on = 1;
+  setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+  timeval tv{0, 250000};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  std::vector<uint32_t> targets{htonl(INADDR_BROADCAST)};  // network order
+#ifdef __SWITCH__
+  u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
+  if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
+    if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)) && mask != 0)
+      targets.push_back(ip | ~mask);
+    nifmExit();
+  }
+#endif
+  std::string url;
+  for (int round = 0; round < 6 && url.empty() && !cancel; ++round) {
+    for (const uint32_t t : targets) {
+      sockaddr_in to{};
+      to.sin_family = AF_INET;
+      to.sin_port = htons(kGamePort);
+      to.sin_addr.s_addr = t;
+      sendto(s, kAsk, std::strlen(kAsk), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    }
+    char buf[96];
+    sockaddr_in from{};
+    socklen_t len = sizeof(from);
+    const ssize_t n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &len);
+    if (n <= 0) continue;
+    buf[n] = 0;
+    unsigned port = 0;
+    const size_t k = std::strlen(kAnswer);
+    if (std::strncmp(buf, kAnswer, k) != 0 || std::sscanf(buf + k, "%u", &port) != 1 || port == 0 || port > 65535)
+      continue;
+    char host[INET_ADDRSTRLEN] = {};
+    if (inet_ntop(AF_INET, &from.sin_addr, host, sizeof(host)))
+      url = "http://" + std::string(host) + ":" + std::to_string(port) + "/";
+  }
+  close(s);
+  return url;
+}
+
+size_t Append(char* data, size_t size, size_t n, void* out) {
+  std::string& s = *static_cast<std::string*>(out);
+  if (s.size() + size * n > (1 << 20)) return 0;  // a manifest is small: more is not one
+  s.append(data, size * n);
+  return size * n;
+}
+
+// A path the manifest may name: relative, inside the game's folder, plain characters only.
+bool SafePath(const std::string& p) {
+  if (p.empty() || p.size() > 200 || p.front() == '/' || p.back() == '/') return false;
+  for (const char c : p)
+    if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr("._-/", c)) return false;
+  std::stringstream parts(p);
+  for (std::string part; std::getline(parts, part, '/');)
+    if (part.empty() || part == "." || part == "..") return false;
+  return true;
+}
+
+std::string FirstLine(const std::string& path) {
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return "";
+  char line[128] = {};
+  const bool got = std::fgets(line, sizeof(line), f) != nullptr;
+  std::fclose(f);
+  std::string s = got ? line : "";
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+  return s;
+}
+
+uint64_t FileSize(const std::string& path) {
+  std::error_code ec;
+  const auto n = std::filesystem::file_size(path, ec);
+  return ec ? UINT64_MAX : uint64_t(n);
+}
+
 }  // namespace
 
 bool Update::OnProgress(void* self, long long total, long long now) {
   Update* u = static_cast<Update*>(self);
-  if (total > 0) u->total_ = uint64_t(total);
-  u->done_ = uint64_t(now);
+  if (total > 0 && u->kind_ == kLauncher) u->total_ = uint64_t(total);  // the game's total is the manifest's
+  u->done_ = u->base_ + uint64_t(now);
   return !u->cancel_;
 }
 
@@ -89,6 +195,11 @@ std::string Update::message() const {
   return message_;
 }
 
+std::string Update::url() const {
+  std::lock_guard<std::mutex> l(mutex_);
+  return url_;
+}
+
 void Update::Fail(const std::string& why) {
   {
     std::lock_guard<std::mutex> l(mutex_);
@@ -97,24 +208,17 @@ void Update::Fail(const std::string& why) {
   state_ = kFailed;
 }
 
-void Update::Check() {
+void Update::Check(const std::string& dir, const std::string& server) {
   if (busy()) return;
   if (thread_.joinable()) thread_.join();
   cancel_ = false;
+  dir_ = dir, server_ = server;
   state_ = kChecking;
-  thread_ = std::thread(&Update::RunCheck, this);
+  thread_ = std::thread(kind_ == kGame ? &Update::RunGameCheck : &Update::RunCheck, this);
 }
 
 void Update::RunCheck() {
-#ifdef __SWITCH__
-  // Offline: say so at once (a name lookup without a network can take a while to give up).
-  NifmInternetConnectionStatus status = NifmInternetConnectionStatus_ConnectingUnknown1;
-  if (R_FAILED(nifmInitialize(NifmServiceType_User))) return Fail("no network service");
-  const bool online = R_SUCCEEDED(nifmGetInternetConnectionStatus(nullptr, nullptr, &status)) &&
-                      status == NifmInternetConnectionStatus_Connected;
-  nifmExit();
-  if (!online) return Fail("not connected to the internet");
-#endif
+  if (const std::string why = Offline(); !why.empty()) return Fail(why);
   CURL* c = Easy(kLatest, this);
   if (!c) return Fail("no network library");
   curl_easy_setopt(c, CURLOPT_NOBODY, 1L);
@@ -141,11 +245,60 @@ void Update::RunCheck() {
   state_ = NewerVersion(version_, LAUNCHER_VERSION) ? kFound : kUpToDate;
 }
 
+// The PC's manifest: kFound when its build is not the one in dir_.
+void Update::RunGameCheck() {
+#ifdef __SWITCH__
+  // The PC is on the local network (no internet needed), but without a connection nothing answers: say so at once.
+  if (R_FAILED(nifmInitialize(NifmServiceType_User))) return Fail("no network service");
+  u32 ip = 0;
+  const bool connected = R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip != 0;
+  nifmExit();
+  if (!connected) return Fail("not connected to a network");
+#endif
+  std::string base = server_.empty() ? FindGameServer(cancel_) : server_;
+  if (cancel_) return Fail("stopped");
+  if (base.empty()) return Fail("no game server answered on this network");
+  if (base.back() != '/') base += '/';
+  std::string text;
+  CURL* c = Easy(base + "manifest.txt", this);
+  if (!c) return Fail("no network library");
+  curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, Append);
+  curl_easy_setopt(c, CURLOPT_WRITEDATA, &text);
+  const CURLcode r = curl_easy_perform(c);
+  curl_easy_cleanup(c);
+  if (r != CURLE_OK) return Fail(std::string("the game server at ") + base + ": " + curl_easy_strerror(r));
+  std::string version;
+  std::vector<std::pair<std::string, uint64_t>> files;
+  uint64_t total = 0;
+  std::stringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("version ", 0) == 0) {
+      version = line.substr(8);
+      continue;
+    }
+    unsigned long long size = 0;
+    char path[256] = {};
+    if (std::sscanf(line.c_str(), "file %llu %255s", &size, path) != 2) continue;
+    if (!SafePath(path) || std::string(path) == kBuildFile || size > (8ull << 30))
+      return Fail(std::string("the game server lists a file the launcher won't write: ") + path);
+    files.emplace_back(path, uint64_t(size));
+    total += size;
+  }
+  if (version.empty() || version.size() > 64 || files.empty()) return Fail("the game server's manifest.txt is empty");
+  const bool same = FirstLine(dir_ + kBuildFile) == version;
+  std::lock_guard<std::mutex> l(mutex_);
+  version_ = version, url_ = base, files_ = files;
+  total_ = total;
+  state_ = same ? kUpToDate : kFound;
+}
+
 void Update::Download(const std::string& self) {
   if (state_ != kFound) return;
   if (thread_.joinable()) thread_.join();
   cancel_ = false;
-  done_ = total_ = 0;
+  done_ = base_ = 0;
+  if (kind_ == kLauncher) total_ = 0;
   state_ = kDownloading;
   thread_ = std::thread(&Update::RunDownload, this, self);
 }
@@ -153,6 +306,7 @@ void Update::Download(const std::string& self) {
 // The release's NRO into <self>.new, checked, then put in place of <self> (the old one is <self>.old until the new one
 // is there). The running launcher is in memory: hbloader read the whole file, and main closed romfs.
 void Update::RunDownload(std::string self) {
+  if (kind_ == kGame) return RunGameDownload();
   std::string url;
   {
     std::lock_guard<std::mutex> l(mutex_);
@@ -191,5 +345,77 @@ void Update::RunDownload(std::string self) {
     return Fail("can't put the new launcher in place");
   }
   std::remove(old.c_str());
+  state_ = kDone;
+}
+
+// Every file of the build into <file>.new, each checked; only when all are there do they replace the old ones
+// (<file>.old until its new one is in place), and game_build.txt says which build it is. A stop or a failure leaves
+// the old build as it was.
+void Update::RunGameDownload() {
+  std::string base;
+  std::vector<std::pair<std::string, uint64_t>> files;
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    base = url_, files = files_;
+  }
+  auto drop = [&](size_t n) {
+    for (size_t i = 0; i < n && i < files.size(); ++i) std::remove((dir_ + files[i].first + ".new").c_str());
+  };
+  uint64_t before = 0;
+  for (size_t i = 0; i < files.size(); ++i) {
+    const auto& [path, size] = files[i];
+    const std::string part = dir_ + path + ".new";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(part).parent_path(), ec);
+    FILE* f = std::fopen(part.c_str(), "wb");
+    if (!f) {
+      drop(i);
+      return Fail("can't write " + part);
+    }
+    std::setvbuf(f, nullptr, _IOFBF, 1 << 20);
+    CURL* c = Easy(base + path, this);
+    if (!c) {
+      std::fclose(f);
+      drop(i + 1);
+      return Fail("no network library");
+    }
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, f);
+    base_ = before;
+    const CURLcode r = curl_easy_perform(c);
+    curl_easy_cleanup(c);
+    const bool closed = std::fclose(f) == 0;
+    if (r != CURLE_OK || !closed) {
+      drop(i + 1);
+      return Fail(cancel_ ? "stopped" : r != CURLE_OK ? path + ": " + curl_easy_strerror(r) : "can't write " + part);
+    }
+    if (FileSize(part) != size) {
+      drop(i + 1);
+      return Fail(path + " came in at another size than the server listed");
+    }
+    if (path.size() > 4 && path.compare(path.size() - 4, 4, ".nro") == 0 && !LooksLikeNro(part)) {
+      drop(i + 1);
+      return Fail(path + " is not an NRO");
+    }
+    before += size;
+  }
+  for (const auto& [path, size] : files) {
+    const std::string to = dir_ + path, part = to + ".new", old = to + ".old";
+    std::remove(old.c_str());
+    const bool had = FileSize(to) != UINT64_MAX;
+    if (had && std::rename(to.c_str(), old.c_str()) != 0) return Fail("can't move " + to);
+    if (std::rename(part.c_str(), to.c_str()) != 0) {
+      if (had) std::rename(old.c_str(), to.c_str());
+      return Fail("can't put " + to + " in place");
+    }
+    std::remove(old.c_str());
+  }
+  std::string version;
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    version = version_;
+  }
+  FILE* f = std::fopen((dir_ + kBuildFile).c_str(), "wb");
+  const bool wrote = f && std::fprintf(f, "%s\n", version.c_str()) > 0;
+  if (!f || std::fclose(f) != 0 || !wrote) return Fail("can't write " + dir_ + kBuildFile);
   state_ = kDone;
 }

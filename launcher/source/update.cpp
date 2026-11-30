@@ -2,16 +2,11 @@
 // The launcher: GitHub answers the latest release's download URL with a redirect to /releases/download/<tag>/<asset>,
 // so the tag gives the version without the API. On the Switch libcurl uses the system's TLS service, which checks the
 // certificates against the console's own store.
-// The game: launcher/game_server.py on the PC answers a UDP broadcast on port 8765 with its HTTP port and serves
-// manifest.txt ("version <build>", then "file <size> <path>" lines, paths in switch/mirrorsedge-nx/) and those files.
+// The game: the same release carries manifest.txt ("version <build>", then "file <size> <path>" lines, paths in
+// switch/mirrorsedge-nx/, each also the name of a release asset) and those files.
 #include "update.h"
 
-#include <arpa/inet.h>
 #include <curl/curl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
@@ -28,11 +23,10 @@ namespace {
 
 constexpr const char* kLatest =
     "https://github.com/etonedemid/mirrorsedge-nx/releases/latest/download/mirrorsedge-launcher.nro";
+constexpr const char* kGameLatest =
+    "https://github.com/etonedemid/mirrorsedge-nx/releases/latest/download/manifest.txt";
 constexpr const char* kTagPath = "/releases/download/launcher-v";
-constexpr uint16_t kGamePort = 8765;
-constexpr const char* kAsk = "mirrorsedge-nx game server?";
-constexpr const char* kAnswer = "mirrorsedge-nx game server ";  // then the HTTP port
-constexpr const char* kBuildFile = "game_build.txt";             // in the game's folder: the build there
+constexpr const char* kBuildFile = "game_build.txt";  // in the game's folder: the build there
 
 int Progress(void* p, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t);
 
@@ -80,51 +74,6 @@ std::string Offline() {
   if (!online) return "not connected to the internet";
 #endif
   return "";
-}
-
-// The PC's game server: a broadcast to the whole network (and on the Switch to its own subnet's broadcast address
-// too), the first answer. Empty when none answers in about 1.5 s.
-std::string FindGameServer(const std::atomic<bool>& cancel) {
-  const int s = socket(AF_INET, SOCK_DGRAM, 0);
-  if (s < 0) return "";
-  const int on = 1;
-  setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
-  timeval tv{0, 250000};
-  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  std::vector<uint32_t> targets{htonl(INADDR_BROADCAST)};  // network order
-#ifdef __SWITCH__
-  u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
-  if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
-    if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)) && mask != 0)
-      targets.push_back(ip | ~mask);
-    nifmExit();
-  }
-#endif
-  std::string url;
-  for (int round = 0; round < 6 && url.empty() && !cancel; ++round) {
-    for (const uint32_t t : targets) {
-      sockaddr_in to{};
-      to.sin_family = AF_INET;
-      to.sin_port = htons(kGamePort);
-      to.sin_addr.s_addr = t;
-      sendto(s, kAsk, std::strlen(kAsk), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
-    }
-    char buf[96];
-    sockaddr_in from{};
-    socklen_t len = sizeof(from);
-    const ssize_t n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &len);
-    if (n <= 0) continue;
-    buf[n] = 0;
-    unsigned port = 0;
-    const size_t k = std::strlen(kAnswer);
-    if (std::strncmp(buf, kAnswer, k) != 0 || std::sscanf(buf + k, "%u", &port) != 1 || port == 0 || port > 65535)
-      continue;
-    char host[INET_ADDRSTRLEN] = {};
-    if (inet_ntop(AF_INET, &from.sin_addr, host, sizeof(host)))
-      url = "http://" + std::string(host) + ":" + std::to_string(port) + "/";
-  }
-  close(s);
-  return url;
 }
 
 size_t Append(char* data, size_t size, size_t n, void* out) {
@@ -195,11 +144,6 @@ std::string Update::message() const {
   return message_;
 }
 
-std::string Update::url() const {
-  std::lock_guard<std::mutex> l(mutex_);
-  return url_;
-}
-
 void Update::Fail(const std::string& why) {
   {
     std::lock_guard<std::mutex> l(mutex_);
@@ -208,11 +152,11 @@ void Update::Fail(const std::string& why) {
   state_ = kFailed;
 }
 
-void Update::Check(const std::string& dir, const std::string& server) {
+void Update::Check(const std::string& dir) {
   if (busy()) return;
   if (thread_.joinable()) thread_.join();
   cancel_ = false;
-  dir_ = dir, server_ = server;
+  dir_ = dir;
   state_ = kChecking;
   thread_ = std::thread(kind_ == kGame ? &Update::RunGameCheck : &Update::RunCheck, this);
 }
@@ -245,28 +189,38 @@ void Update::RunCheck() {
   state_ = NewerVersion(version_, LAUNCHER_VERSION) ? kFound : kUpToDate;
 }
 
-// The PC's manifest: kFound when its build is not the one in dir_.
+// The latest release's manifest: kFound when its build is not the one in dir_. The release is pinned by its tag (the
+// redirect of the latest download), so every file comes from the same one.
 void Update::RunGameCheck() {
-#ifdef __SWITCH__
-  // The PC is on the local network (no internet needed), but without a connection nothing answers: say so at once.
-  if (R_FAILED(nifmInitialize(NifmServiceType_User))) return Fail("no network service");
-  u32 ip = 0;
-  const bool connected = R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip != 0;
-  nifmExit();
-  if (!connected) return Fail("not connected to a network");
-#endif
-  std::string base = server_.empty() ? FindGameServer(cancel_) : server_;
-  if (cancel_) return Fail("stopped");
-  if (base.empty()) return Fail("no game server answered on this network");
-  if (base.back() != '/') base += '/';
+  if (const std::string why = Offline(); !why.empty()) return Fail(why);
+  std::string base;
+  {
+    CURL* c = Easy(kGameLatest, this);
+    if (!c) return Fail("no network library");
+    curl_easy_setopt(c, CURLOPT_NOBODY, 1L);
+    const CURLcode r = curl_easy_perform(c);
+    long code = 0;
+    char* location = nullptr;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_getinfo(c, CURLINFO_REDIRECT_URL, &location);
+    base = location ? location : "";
+    curl_easy_cleanup(c);
+    if (code == 404) return Fail("no game build in the latest release");
+    if (r != CURLE_OK) return Fail(curl_easy_strerror(r));
+    const size_t slash = base.rfind('/');
+    if (base.find(kTagPath) == std::string::npos || slash == std::string::npos)
+      return Fail("unexpected answer from GitHub");
+    base.resize(slash + 1);
+  }
   std::string text;
   CURL* c = Easy(base + "manifest.txt", this);
   if (!c) return Fail("no network library");
+  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);  // GitHub serves assets from another host
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, Append);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, &text);
   const CURLcode r = curl_easy_perform(c);
   curl_easy_cleanup(c);
-  if (r != CURLE_OK) return Fail(std::string("the game server at ") + base + ": " + curl_easy_strerror(r));
+  if (r != CURLE_OK) return Fail(std::string("manifest.txt: ") + curl_easy_strerror(r));
   std::string version;
   std::vector<std::pair<std::string, uint64_t>> files;
   uint64_t total = 0;
@@ -280,12 +234,12 @@ void Update::RunGameCheck() {
     unsigned long long size = 0;
     char path[256] = {};
     if (std::sscanf(line.c_str(), "file %llu %255s", &size, path) != 2) continue;
-    if (!SafePath(path) || std::string(path) == kBuildFile || size > (8ull << 30))
-      return Fail(std::string("the game server lists a file the launcher won't write: ") + path);
+    if (!SafePath(path) || std::strchr(path, '/') || std::string(path) == kBuildFile || size > (8ull << 30))
+      return Fail(std::string("the release lists a file the launcher won't write: ") + path);
     files.emplace_back(path, uint64_t(size));
     total += size;
   }
-  if (version.empty() || version.size() > 64 || files.empty()) return Fail("the game server's manifest.txt is empty");
+  if (version.empty() || version.size() > 64 || files.empty()) return Fail("the release's manifest.txt is empty");
   const bool same = FirstLine(dir_ + kBuildFile) == version;
   std::lock_guard<std::mutex> l(mutex_);
   version_ = version, url_ = base, files_ = files;
@@ -379,6 +333,7 @@ void Update::RunGameDownload() {
       drop(i + 1);
       return Fail("no network library");
     }
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, f);
     base_ = before;
     const CURLcode r = curl_easy_perform(c);
@@ -390,7 +345,7 @@ void Update::RunGameDownload() {
     }
     if (FileSize(part) != size) {
       drop(i + 1);
-      return Fail(path + " came in at another size than the server listed");
+      return Fail(path + " came in at another size than the release listed");
     }
     if (path.size() > 4 && path.compare(path.size() - 4, 4, ".nro") == 0 && !LooksLikeNro(part)) {
       drop(i + 1);

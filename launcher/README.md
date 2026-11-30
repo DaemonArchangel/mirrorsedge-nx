@@ -1,8 +1,8 @@
 # Mirror's Edge launcher
 
 A small Switch homebrew app that sets up the game's files and then starts `mirrorsedge-nx.nro`. It reads the
-player's own copy of the game: a disc image or an extracted disc. It updates itself from this repository's releases,
-and the game's build from your PC on the same network.
+player's own copy of the game: a disc image or an extracted disc. It updates itself and the game's NRO from this
+repository's releases.
 
 Its pictures are in `romfs/`, built into the NRO:
 - `background.jpg`: the right part of a screenshot of this port running (the city, no character).
@@ -40,38 +40,13 @@ downloads the NRO next to itself (`.new`), checks that it is an NRO, puts it in 
 On the Switch the connection is checked against the console's own certificate store. Without a network the check just
 says so.
 
-## Game updates from your PC
+## Game updates
 
-The game NRO and its settings are made from the game, so they are never in the releases. `game_server.py` (Python 3,
-standard library only) serves a build from your PC to the launcher on the same network:
-
-```
-./game_server.py publish build/mirrorsedge-nx.nro mirrorsedge.toml \
-    my/Coalesced.ini:game_root/TdGame/Config/Xenon/Cooked/Coalesced.ini
-./game_server.py serve
-```
-
-`publish` copies the files into `~/.local/share/mirrorsedge-nx-game-server/` (`--dir` for another) and names the
-build by the time (`--version` for a name of your own); `FILE:PATH` puts a file at that path in
-`sdmc:/switch/mirrorsedge-nx/`, plain `FILE` at its own name. Each publish is a whole build: files left out are not
-offered any more (the launcher leaves the ones on the card alone). `serve` answers the launcher's broadcast on UDP port
-8765 and serves the files over HTTP on the same port. Anyone on your network can download the build while it runs.
-
-When the menu opens, the launcher looks for the server, and Check for game updates becomes Update game when the build
-there is not the one on the card (`switch/mirrorsedge-nx/game_build.txt` says which one is). Update game downloads every
-file next to the one it replaces (`.new`), checks its size (and that an NRO is one), and only when all are there puts
-them in place. A failure or B leaves the old build as it was. If the broadcast doesn't get through (some routers keep
-Wi-Fi and wired devices apart), put the PC's address in `switch/mirrorsedge-launcher/game_server.txt`, for example
-`http://192.168.1.20:8765/`. Autoplay skips the menu, so it doesn't look for game updates: press B on the start
-screen.
-
-To start the launcher from a HOME menu forwarder that sphaira made for `mirrorsedge-nx.nro` (and keep that title's
-clock profile and NPDM), point the forwarder at the launcher with Atmosphere's LayeredFS: put two files in
-`sdmc:/atmosphere/contents/<forwarder's title id>/romfs/`, `nextNroPath` and `nextArgv`, each holding
-`sdmc:/switch/mirrorsedge-launcher/mirrorsedge-launcher.nro` and nothing else. Deleting that `romfs` folder undoes it.
-
-Only the `default.xex` this port was recompiled from (title 45410850, media id 426CA5A2, CRC32 701DBF5A) is accepted.
-Another release's executable has different code and data, so the NRO would not run with it.
+The same release carries the game's NRO and `manifest.txt` (`version <build>`, then `file <size> <name>` lines). When the
+menu opens, the launcher reads the manifest of the latest release, and Check for game updates becomes Update game when
+its build is not the one in `switch/mirrorsedge-nx/game_build.txt`. Each file is downloaded next to its old one
+(`.new`), checked for size (and an NRO for being one), and only when all are in do they replace the old ones. The game
+NRO runs only on your own game files.
 
 ## Build
 

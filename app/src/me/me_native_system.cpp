@@ -463,6 +463,13 @@ REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_margin_units, 100, "Mirror's Edge",
                      "mirrorsedge_occlusion_real: world units added to each query box's extent on every axis")
     .range(0, 2000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// 2026-11-30 (owner: "objects popping in front of me"): plus a share of the box's distance, so far boxes get the wider
+// margin the results' delay needs (me/mirrorsedge_occlusion.h Widen).
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_margin_depth_pct, 15, "Mirror's Edge",
+                     "mirrorsedge_occlusion_real: percent of each query box's distance from the camera added to its "
+                     "extent on every axis (0 = none)")
+    .range(0, 100)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_big_units, 1000, "Mirror's Edge",
                      "mirrorsedge_occlusion_real: primitives with a half-extent of at least this many units (buildings, "
                      "big walls) are never culled by occlusion (0 = no limit)")
@@ -1413,6 +1420,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     ::me::occlusion::g_mode.store(REXCVAR_GET(mirrorsedge_occlusion_real), std::memory_order_relaxed);
     ::me::occlusion::g_margin_scale = 1.0f + float(REXCVAR_GET(mirrorsedge_occlusion_margin_pct)) / 100.0f;
     ::me::occlusion::g_margin_units = float(REXCVAR_GET(mirrorsedge_occlusion_margin_units));
+    ::me::occlusion::g_margin_depth = float(REXCVAR_GET(mirrorsedge_occlusion_margin_depth_pct)) / 100.0f;
     ::me::occlusion::g_big_units = float(REXCVAR_GET(mirrorsedge_occlusion_big_units));
     ::me::occlusion::g_small_units = float(REXCVAR_GET(mirrorsedge_occlusion_small_units));
     g_no_pairing_check = g_no_pairing && REXCVAR_GET(banjo_cpu_verify);
@@ -5737,8 +5745,8 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
                   "without a draw, {} split over submissions, {} without room; {} results sent ({} dropped); game: {} "
                   "Issue(END)s ({} without a record, {} tiled), results matched {} / not {} (record never ended {}, past the "
                   "history {}, record out of step {}; {} records lost step); issues applied {} ({} with 0 samples), "
-                  "{} incomplete; lag -4..11: {}; GetData answered {}, {} of them 0; ends without their sentinel {}; never "
-                  "culled: {} big, {} small",
+                  "{} incomplete; lag -4..11: {}; issue to result 0..15 frames: {}; GetData answered {}, {} of them 0; "
+                  "ends without their sentinel {}; never culled: {} big, {} small",
                   oc::g_mode.load(std::memory_order_relaxed), g(oc::g_pairs), g(oc::g_pairs_no_draw),
                   g(oc::g_pairs_split), g(oc::g_no_room), g(oc::g_pushed), g(oc::g_dropped), g(oc::g_issues),
                   g(oc::g_no_record), g(oc::g_tiled), g(oc::g_matched), g(oc::g_unmatched), g(oc::g_unmatched_record),
@@ -5746,6 +5754,10 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
                   g(oc::g_incomplete), [&] {
                     std::string s;
                     for (auto& l : oc::g_lag) s += std::to_string(g(l)) + " ";
+                    return s;
+                  }(), [&] {
+                    std::string s;
+                    for (auto& l : oc::g_delay) s += std::to_string(g(l)) + " ";
                     return s;
                   }(), g(oc::g_answered), g(oc::g_answered_zero), g(oc::g_end_unmarked),
                   g(oc::g_exempt_big), g(oc::g_exempt_small));

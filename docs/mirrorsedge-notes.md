@@ -1059,5 +1059,16 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       (`mirrorsedge_switch_pad`), made by tools/me_switch_pad.py from the owner's photo of a Switch OLED (Nintendo's
       product shot: kept out of the repository and releases) with the brackets redrawn and new lines to the Switch's
       buttons (face buttons by position). console-logs/install_play.sh PAD=<file> uploads it.
+    - Pop-in (owner 2026-11-30 evening: "i see objects popping infront of me, can we not preload them so they don't
+      have to stream off SD?"). Not the SD: in forward play the game reads ~2 MB/s of new texture mips from the .tfc
+      files (128 KB reads, 0 % repeated until a checkpoint reload, play188 10:52-10:53), so neither a read cache nor a
+      preload changes what is drawn; the culled objects are in memory already. Occlusion (mode 2) answers from
+      results 3-6 frames old, so what an occluder's edge uncovers shows up that much later. A fixed margin covers a
+      fixed distance, but the uncovered part is an angle: mirrorsedge_occlusion_margin_depth_pct (default 15) adds
+      that share of the box's distance beyond the near plane to its extent on every axis (Widen). The 10-s report
+      now has "issue to result 0..15 frames" (render frames from an issue to the frame its last result is taken).
+      Memory, for a later preload: on the console the NRO runs on hbloader's heap (about 3.1 GB, not
+      __nx_heap_size's 1 GB), and NVK takes GPU memory from the same heap (memalign + nvMapCreate); peaks in play
+      ~800 MB GPU + 506 MB guest + ~110 MB code. A chapter's packages and .tfc are 200-480 MB.
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

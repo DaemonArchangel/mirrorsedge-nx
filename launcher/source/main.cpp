@@ -264,9 +264,8 @@ struct App {
   bool autoplay = false;   // its autoplay
   uint32_t work_start = 0;  // the install's, the update's or the start screen's start
   Update update;
-  Update game{Update::kGame};  // the game's build, from the PC
+  Update game{Update::kGame};  // the game's build, from the latest release
   Update* running = nullptr;   // the update on the Updating screen
-  std::string game_server;     // game_server.txt beside the launcher: the PC's address (when no broadcast gets there)
   std::string self;  // this NRO (the update goes over it)
   std::string next;  // the NRO hbloader starts when this one exits: the game, or this one after an update
 };
@@ -405,14 +404,11 @@ void Switch(float x, float y, bool on, bool on_red) {
 }
 
 std::string GameLine(const App& a) {
-  std::string pc = a.game.url();  // http://<address>:<port>/ -> <address>:<port>
-  if (pc.rfind("http://", 0) == 0) pc = pc.substr(7);
-  if (!pc.empty() && pc.back() == '/') pc.pop_back();
   switch (a.game.state()) {
-    case Update::kChecking: return "Looking for the game server on your network...";
-    case Update::kUpToDate: return "Game build " + a.game.version() + " is installed, the newest on " + pc + ".";
+    case Update::kChecking: return "Checking GitHub for a game build...";
+    case Update::kUpToDate: return "Game build " + a.game.version() + " is installed, the latest.";
     case Update::kFound:
-      return "Build " + a.game.version() + " is on " + pc + ": A downloads it (" + Size(a.game.total_bytes()) + ").";
+      return "Game build " + a.game.version() + " is out: A downloads it (" + Size(a.game.total_bytes()) + ").";
     case Update::kDone: return "Game build " + a.game.version() + " is in place.";
     case Update::kFailed: return "Game update: " + a.game.message() + ".";
     default: return "";
@@ -639,7 +635,7 @@ void Act(App& a, Action act) {
           a.work_start = SDL_GetTicks();
           go(Screen::kUpdating, 0);
         } else if (&u == &a.game) {
-          u.Check(a.paths.game_dir, a.game_server);
+          u.Check(a.paths.game_dir);
         } else {
           u.Check();
         }
@@ -782,13 +778,6 @@ int main(int argc, char** argv) {
   a.self = !self.empty() ? self : a.paths.sd + "switch/mirrorsedge-launcher/mirrorsedge-launcher.nro";
   a.settings = a.paths.sd + "switch/mirrorsedge-launcher/launcher.ini";
   a.autoplay = ReadAutoplay(a.settings);
-  if (FILE* f = std::fopen((a.paths.sd + "switch/mirrorsedge-launcher/game_server.txt").c_str(), "rb")) {
-    char line[256] = {};
-    if (std::fgets(line, sizeof(line), f))
-      for (const char* c = line; *c; ++c)
-        if (!std::isspace((unsigned char)*c)) a.game_server += *c;
-    std::fclose(f);
-  }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0 || TTF_Init() != 0) {
     std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -817,7 +806,7 @@ int main(int argc, char** argv) {
   while (!a.play && !a.quit) {
     // The update check starts with the menu (never on autoplay's start screen, which goes straight to the game).
     if (a.screen != Screen::kStart && a.update.state() == Update::kIdle) a.update.Check();
-    if (a.screen != Screen::kStart && a.game.state() == Update::kIdle) a.game.Check(a.paths.game_dir, a.game_server);
+    if (a.screen != Screen::kStart && a.game.state() == Update::kIdle) a.game.Check(a.paths.game_dir);
     Action act = kNone;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {

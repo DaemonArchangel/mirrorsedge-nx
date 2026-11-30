@@ -6,10 +6,10 @@ translated to ARM64 ahead of time with rexglue, and its GPU commands go to a Vul
 It's built on renut_nx_ultimate_base (katamari-nx with reNut's renderer). The Mirror's Edge code lives in `app/src/me`,
 and `docs/mirrorsedge-notes.md` logs every fix and measurement.
 
-This repository holds no game files and nothing made from them: no generated code, no game NRO, no shader library, no
-icon. The one exception is the launcher's background, a screenshot of the port running (`launcher/romfs/background.jpg`).
-The releases hold only the launcher (`mirrorsedge-launcher.nro`), which carries no game files either.
-You need your own copy of the game to build or run it.
+This repository holds no game files and no code generated from them. The one exception is the launcher's background, a
+screenshot of the port running (`launcher/romfs/background.jpg`). The releases hold the launcher
+(`mirrorsedge-launcher.nro`) and the game's NRO (`mirrorsedge-nx.nro`), which runs only on your own copy of the game:
+it carries none of the game's files.
 
 ## Running it
 

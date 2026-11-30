@@ -50,6 +50,10 @@ struct Result {
 inline std::atomic<int> g_mode{0};
 // mirrorsedge_occlusion_margin_pct / _units (set with g_mode): each query box is tested at extent * scale + units.
 inline float g_margin_scale = 1.0f, g_margin_units = 0.0f;
+// mirrorsedge_occlusion_margin_depth_pct (2026-11-30, owner: "objects popping in front of me"): plus this fraction of
+// the box's distance beyond the near plane, on every axis. A result is 3-6 frames old when Unreal reads it, and what an
+// occluder's edge uncovers in that time is an angle, so a far box needs a wider margin than a near one.
+inline float g_margin_depth = 0.0f;
 // mirrorsedge_occlusion_big_units / _small_units (2026-11-30, owner: "can you not occlude big objects like buildings?
 // don't occlude light"): a primitive whose largest half-extent is at least `big` or at most `small` never reads
 // hidden (key 0 in its query's batch). Lights, glows and flare sources have no class check here: small boxes stand in.
@@ -93,6 +97,8 @@ inline std::atomic<uint64_t> g_end_unmarked{0};
 // Frames from an issue to its result (decoder Swap count - render thread frame), for the matched ones: index lag + 4.
 constexpr int kLagMin = -2, kLagMax = 6;
 inline std::atomic<uint64_t> g_lag[16];
+// Render frames from an issue to the frame its last result reached the render thread (index, 15 = 15 or more).
+inline std::atomic<uint64_t> g_delay[16];
 
 // --- Render thread side (banjo_hot_shard_4.cpp's batcher hook, banjo_hot_shard_5.cpp's GetData) -------------------
 // Only the game's render thread runs these (Unreal batches and reads its queries there): no locks.
@@ -184,6 +190,7 @@ inline void TakeResults(uint32_t now) {
     g_matched.fetch_add(1, std::memory_order_relaxed);
     issue->samples += r.samples;
     if (++issue->got != issue->tiles) continue;  // the other tile passes' results still to come
+    g_delay[std::clamp(int32_t(now - issue->frame), 0, 15)].fetch_add(1, std::memory_order_relaxed);
     g_applied.fetch_add(1, std::memory_order_relaxed);
     if (!issue->samples) g_zero.fetch_add(1, std::memory_order_relaxed);
     for (uint64_t key : issue->keys) {
@@ -217,7 +224,7 @@ inline bool AllHidden(uint32_t query, uint32_t now, uint32_t age) {
 // near plane (flag at view + 504, plane at +508: normal, W at +520): the camera is then outside it. The grown box
 // keeps to that (growth cut to what still fits, 0.99), so the camera never ends up inside a tested box.
 inline bool Widen(uint8_t* base, uint32_t bounds, float saved[3]) {
-  if ((g_margin_scale <= 1.0f && g_margin_units <= 0.0f) || !g_view) return false;
+  if ((g_margin_scale <= 1.0f && g_margin_units <= 0.0f && g_margin_depth <= 0.0f) || !g_view) return false;
   auto get = [](const uint8_t* p) {
     uint32_t v;
     std::memcpy(&v, p, 4);
@@ -244,10 +251,12 @@ inline bool Widen(uint8_t* base, uint32_t bounds, float saved[3]) {
   }
   const float w = get(base + g_view + 520);
   const float room = w - (n[0] * o[0] + n[1] * o[1] + n[2] * o[2]);
+  const float n_len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  const float by_depth = room > 0.0f && n_len > 0.0f ? g_margin_depth * room / n_len : 0.0f;
   float s0 = 0, s1 = 0;
   for (int i = 0; i < 3; ++i) {
     if (!(e[i] >= 0.0f && e[i] < 1e9f)) return false;  // NaN or junk: leave it
-    grown[i] = e[i] * g_margin_scale + g_margin_units;
+    grown[i] = e[i] * g_margin_scale + g_margin_units + by_depth;
     s0 += std::fabs(n[i] * e[i]);
     s1 += std::fabs(n[i] * grown[i]);
   }

@@ -944,5 +944,12 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       only ~0.2 % of results matched: nothing culled, no voids, Escape 47.5 fps, Factory 25.8 (28.8 with mode 0:
       the box draws cost GPU). Next: find what else ends a ZPD on the same record (tile passes replaying the
       range? the "indirect buffers run" repeats) before counting, or tag through the guest. Play stays mode 0.
+    - Audio stutter (2026-11-30, run 175): in play, 400-530 of ~1950 audio frames per 10 s were requested with no
+      data (rex_profile.log "requests without data"; run 163). Core 3 (the system core) had 0.4 % idle: the ring
+      decoder (0x2C, 33 %), the XMA decoder (0x2B, 8.5 %) and XAudio's supervisor thread XT@82829F18 (it waits for
+      the render driver's event, processes the voices and releases its peons' semaphore) at the game threads' 0x3B,
+      the lowest there. The base raises the supervisor through Banjo's XAUDIO symbol hooks, which this game does not
+      map. Fix, toml only (console-logs/block_audio175.txt): switch_thread_priorities = "@82829F18=0x2B" and the
+      XMA Decoder on core 0 (0x1). Factory: 0 frames without data for the whole run, core 3 idle 11 %.
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

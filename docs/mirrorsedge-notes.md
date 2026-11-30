@@ -503,7 +503,7 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       and 22 generic vec4 attributes a vertex; the PS reads parts of 4. banjo_gpu_vs_outputs_unwritten leaves
       the unread ones unwritten in the SPIR-V, but NVK compiles each stage alone (no varying link) and NAK's
       nir_lower_undef_to_zero turns them into stores of 0, so all 22 stay in the attribute map. Patched NVK
-      (console-logs/nvk_link_varyings.patch, nvk_shader.c: nvk_link_varyings_me links the last pre-raster stage
+      (tools/nvk/nvk_link_varyings.patch, nvk_shader.c: nvk_link_varyings_me links the last pre-raster stage
       to the FS of the same pipeline with nir_remove_unused_varyings; without an FS but with fragment state,
       no generic output is kept; the NAK revision in the cache UUID goes 1 -> 2 so no old shader is reused).
       Built by compiling that one object with builddir-switch's compile_commands.json and replacing it in
@@ -951,5 +951,95 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       the lowest there. The base raises the supervisor through Banjo's XAUDIO symbol hooks, which this game does not
       map. Fix, toml only (console-logs/block_audio175.txt): switch_thread_priorities = "@82829F18=0x2B" and the
       XMA Decoder on core 0 (0x1). Factory: 0 frames without data for the whole run, core 3 idle 11 %.
+    - 30 fps lock (2026-11-30, runs 177-183, goal "stable 30 fps"; clocks stay 1224/614/2333): the game flips every
+      2nd refresh (mirrorsedge_present_interval = 2), the guest's vblank comes from the display's vsync event
+      (banjo_display_sync, banjo_vblank_from_display), the XAudio supervisor at 0x2C (@82829F18) for 0 underruns.
+      09:33 the owner chose mirrorsedge_swap_frames_ahead = 1 (one frame less input delay, ~4 % fps). Play block:
+      console-logs/block_play179.txt. Escape (run 183) 30.00 fps, 600 of 600 images 2 refreshes apart. Run 186
+      (the owner playing Escape): 30.00 standing (~1090 draws), 25-29.7 while running over the rooftops (1800-2300
+      draws a Swap): the ring executor costs 13.2 us a draw, 30.4 ms a frame at 2300. Fewer draws (occlusion) is the
+      lever.
+    - Occlusion records keyed 64 records off (pa179): the query's end-record slot holds a CPU address in the
+      0xE0000000 view (4 KB pages), whose physical address is (addr & 0x1FFFFFFF) + 0x1000 (xmemory.cpp
+      PhysicalHeap::GetPhysicalAddress); the ring's EVENT_WRITE_ZPD has the physical one. Runs 162-176 missed the
+      0x1000 (banjo_hot_shard_4.cpp).
+    - Query ends lost to a race (run 186, fixed in pa187): the executor told an end from a begin by D3D's sentinel
+      0xFFFFFEED in the end struct, read when it runs, a frame or more behind the game. When the game ended the same
+      query again before the earlier end was executed, that execution's memset wiped the newer sentinel, the newer
+      end read as a begin, and the record's ends were numbered one short from then on. Results then went to another
+      issue's primitives (12770 GetData answers of 0 in run 186: the owner saw buildings vanish for a frame), until
+      the lag left -2..6 (587 records lost step, 2.53 M of 2.57 M results dropped). Now an end is also the address
+      0x20 below the begin just seen (begin = record + 0x20, end = record + 0, run 176's ZPD lines); the 10-s report
+      counts "ends without their sentinel".
+    - Run 187 (pa187, mode 2): Escape 404783 of 405472 results matched, 0 out of step, 0 records lost, 1186 ends
+      without their sentinel; start view 1090 -> 680 draws at 30.00. Factory 1044115 matched, 0 lost, 11222 ends
+      without their sentinel; start view ~1700 -> 423 draws at 30.00, the owner's play 450-950 draws at 28.7-30.0
+      (it was ~28 at ~2600 draws). The owner: "some objects don't load in time and light sources get disabled" (the
+      results' latency).
+    - Wider query boxes (pa188, console-logs/block_occ188.txt): the batcher hook grows each box's extent to
+      extent * (1 + mirrorsedge_occlusion_margin_pct / 100) + mirrorsedge_occlusion_margin_units (30 % + 100 by
+      default) in the caller's stack copy (sub_827AD248 copies the 24 bytes; restored after). sub_827AC7A8 (r5 = the
+      view) tests a box only when it lies wholly beyond the view's near plane (flag at view + 504, plane at +508..+520),
+      so the growth is cut to what still keeps that (Widen): the camera is never inside a tested box. Play setup
+      10:49: pa188 + block_occ188 + cut148.ini. The owner's pa188 play (play188/renut_264.log): all results matched,
+      but only 45 % of GetData answers hidden (69-75 % with the game's boxes); 1350-1960 draws at 26-28 fps.
+    - pa189 + block_occ189 + coalesced/cut189.ini (owner 12:00: "can you not occlude big objects like buildings?
+      don't occlude light, make light lower res, disable dynamic shadows"): a primitive whose largest half-extent is
+      >= mirrorsedge_occlusion_big_units (1000) or <= _small_units (48, standing in for lights, glows and flare
+      sources: there is no class check) puts key 0 in its query, which AllHidden never answers hidden. cut189 =
+      cut148 + DynamicShadows=False + TEXTUREGROUP_LightAndShadowMap LODBias=1 (lightmaps and shadowmaps at half
+      size); SHA-1 dfe62f9e... in the block. Play setup 12:02.
+    - What sets the frame in play188's slow windows (10:53:38-10:55:00, 1350-1960 draws, 21.6-28.5 fps): all three
+      stages sit near 33 ms. Render thread XT@82385C28 65-80 % of core 2 (~29 ms a frame at 1900 draws; GetData is
+      answered at once, so that is work, not a wait on the GPU); executor 24-27 ms of work a Swap (14-18 us a
+      draw), the decoder 14-18 ms plus 14-18 ms waiting for the game (WAIT_REG_MEM); GPU busy 25-28 ms (scene
+      13-14, scene_no_z 4.5, copies 1.4, edram_alias 5-8) with an 8-12 ms gap. ~400 query pairs a frame (each one
+      box draw, counted in the draws). From 10:54:20 a new EDRAM pattern starts: C400/f3 -> depth D5A0/f0 560x720,
+      ~10 small color->depth transfers a frame, plus a whole-screen C2D0/f3 -> f2 resolve about every other
+      frame; edram_alias rises 2 -> 5.5-7.8 ms. Small regions of a 560x720 depth target look like per-object
+      shadow depths, which cut189's DynamicShadows=False should remove (to be measured with pa189). The game
+      thread's ticks ([ticks]) follow the same windows: 30-36 ms in the 30 fps ones, 36-45 ms for 100-132 of ~280
+      ticks in 10:54:31-10:54:52, so the right stick's uneven speed is these slow frames.
+    - Texture binds without ioctls (pb190, tools/nvk/nvk_pool_kind.patch + console-logs/block_pb190.txt): in play188 the
+      binding thread spent 2.8-4.3 ms per vkBindImageMemory (worst 18 ms) for 100-230 new textures per 10 s,
+      and the ring waited 100-340 ms per 10 s for it (single waits up to 17 ms: the 60-80 ms frames). Each bind
+      into a pool slab reserved a VA for the plane and mapped the slab's range into it with GENERIC_16BX2
+      (nvk_image_plane_bind). Patched NVK: nvk_switch_next_memory_block_linear() makes the next
+      vkAllocateMemory on that thread map the memory's own VA with GENERIC_16BX2 and flag it
+      NVKMD_MEM_VA_KIND_ONLY (layout.valid stays false, so other kinds can still alias it); a plane of that
+      kind then binds at the slab's VA + offset with no ioctl, any other kind (pitch included) gets its own VA
+      as before. masseffect_native_textures_pool_block_linear (default false) asks for it in CreateSlab.
+      Objects nvk_image.c.o, nvk_device_memory.c.o and nvkmd_switch_nvkmd_switch_dev.c.o rebuilt from
+      builddir-switch's compile_commands.json and replaced in dl/nfscarbon/out/mesa-sdk/lib/libvulkan.a
+      (before: libvulkan.a.orig_poolkind). Built 12:24 (console-logs/pb190.nro/.elf, build_pb190.log); not yet
+      run on the console. Test plan: NRO=pb190.nro BLOCK=block_pb190.txt INI=coalesced/cut189.ini bash
+      levels_tour.sh tour190 Escape_p Factory_p (compare with tour187; the "C3 new textures" line should show
+      binds in microseconds).
+      Run 190 (tour190_Escape/renut_266.log, 12:31): the first slab's vkAllocateMemory failed ("allocate memory
+      failed: invalid argument"): nouveau_horizon_memory_layout_valid rejects an open layout (valid = false) that
+      names a kind, so the pool switched itself off and every texture took a dedicated allocation (the ring spent
+      1.8-4.2 ms creating each one). Fixed afterwards in nvkmd_switch_dev.c (an open layout gets pte_kind 0 and
+      tile_mode 0; only the memory's own VA keeps GENERIC_16BX2) and the object replaced in libvulkan.a again;
+      the fixed driver is in console-logs/pb192.nro (12:53) and has not run. Escape still held 30.00 fps in every window after the load (2-7 Swaps over
+      36 ms per 10 s, longest 38.7 ms). Factory ran but its log was not fetched (the game could not be closed);
+      the console was then left to the owner ("stop touching the console"), state unknown.
+    - Texture-bind hitches (run 186): frames of 60-64 ms when new textures arrive are the ring waiting 9-20 ms for
+      the binding thread; vkBindImageMemory averages 3-5 ms in play against 261 us for the first 64 at start-up
+      and ~1.1 ms while loading. Not CPU starvation on core 0 (only the audio threads, 0x2B, are above the thread's
+      0x2D there). Test queued: the ring decoder off core 3, which the system's services share
+      (console-logs/block_bind188.txt).
+    - "Right stick sometimes slow, sometimes fast" (owner, run 186): the sticks pass through unscaled and the
+      render thread's Swaps are 33 ms apart (longest ~38), but Unreal turns by stick x the game thread's DeltaTime.
+      pa187 logs that thread's tick spacing as the gaps between player 1's pad reads ("[ticks]", every 10 s).
+    - Black back wall of the RPA elevator (Escape, run 180 shots t1-w1): the wall and its handrail are drawn, the
+      surface is black, the sun's lens flares sit on it (they show through walls anyway while occlusion answers
+      "visible"). Looks like a window or reflection whose source image is not produced; needs a capture from inside.
+      Ruled out from run 180's log (renut_252): occlusion was off (mirrorsedge_occlusion_real = 0), no draw was
+      rejected, and "draws dropped by predicate" are the other tile bins' packets (bin_select & bin_mask, Type3),
+      not lost geometry. Only one shader object missing from the library (vs_7f5d2be61a5c2253).
+    - Test tools (console-logs): install_play.sh checks the HOME menu is up before HOME (at_home: dark bottom band
+      and the "N / 56" counter) and retries the close; ALBUM_DIR= fetches the owner's album shots, SAVE_FETCH= the SD
+      save; drive_legs.sh / drive_menu.sh drive to the training ground / main menu for in-run A/B shots. nxdbg get
+      cannot read the running game's log (the open file gives an I/O error): fetch it after the close.
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

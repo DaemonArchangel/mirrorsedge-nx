@@ -23,6 +23,22 @@ REXCVAR_DEFINE_INT32(masseffect_native_textures_pool_slab_mb, 32, "MASSEFFECT",
     .range(4, 256)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// mirrorsedge-nx (2026-11-30): with this, each slab's own GPU mapping is made block-linear (GENERIC_16BX2, the kind
+// NIL gives every uncompressed color texture), and the patched NVK (nvk_image_plane_bind,
+// tools/nvk/nvk_pool_kind.patch) binds a texture of that kind at the slab's address + offset with no ioctl.
+// Without it, every texture's vkBindImageMemory reserves a VA and maps the slab's range into it: 3-4 ms in play
+// (run 188), which the ring waits for (frames of 60-80 ms when textures stream in). Images of another kind still
+// get a VA of their own.
+REXCVAR_DEFINE_BOOL(masseffect_native_textures_pool_block_linear, false, "MASSEFFECT",
+                    "Native renderer: texture pool slabs mapped block-linear once, so binding a texture to one "
+                    "makes no ioctl (patched NVK)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+#if defined(__SWITCH__)
+// Weak: an unpatched NVK does not have it (the slabs then stay as before).
+extern "C" __attribute__((weak)) void nvk_switch_next_memory_block_linear(void);
+#endif
+
 namespace masseffect::native {
 namespace {
 
@@ -200,9 +216,9 @@ bool PoolTextures::Start(const rex::ui::vulkan::VulkanDevice* vulkan_device, int
     return false;
   }
 
-  REXLOG_INFO("[native] texture pool ON: {} blocks of {} MB prewarmed ({} MB), cap {} "
+  REXLOG_INFO("[native] texture pool ON (block-linear slabs {}): {} blocks of {} MB prewarmed ({} MB), cap {} "
               "blocks ({} MB); memory type {}, unit {} KB, driver-requested alignment {} KB",
-              slabs_.size(), slab_mb, (slabs_.size() * slab_bytes_) >> 20, slabs_cap_,
+              REXCVAR_GET(masseffect_native_textures_pool_block_linear) ? "on" : "off", slabs_.size(), slab_mb, (slabs_.size() * slab_bytes_) >> 20, slabs_cap_,
               (uint64_t(slabs_cap_) * slab_bytes_) >> 20, memory_type_, kUnitPoolBytes >> 10,
               alignment_view >> 10);
   return true;
@@ -224,6 +240,11 @@ bool PoolTextures::CreateSlab(bool in_hot) {
   reserve.memoryTypeIndex = memory_type_;
 
   VkDeviceMemory memory = VK_NULL_HANDLE;
+#if defined(__SWITCH__)
+  static const bool block_linear = REXCVAR_GET(masseffect_native_textures_pool_block_linear);
+  if (block_linear && nvk_switch_next_memory_block_linear)
+    nvk_switch_next_memory_block_linear();  // consumed by the vkAllocateMemory just below
+#endif
   if (vulkan_device_->functions().vkAllocateMemory(device_, &reserve, nullptr, &memory) != VK_SUCCESS) {
     ++slabs_failed_;
     return false;

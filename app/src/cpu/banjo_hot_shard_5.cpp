@@ -45,7 +45,7 @@ template <>
   if (const int mode = ::me::occlusion::g_mode.load(std::memory_order_relaxed); mode != 0 && fixed < 0) {
     namespace oc = ::me::occlusion;
     const uint32_t now = uint32_t(g_banjo_game_frames.load(std::memory_order_relaxed));
-    const bool hidden = oc::AllHidden(load32(query + 0x1C) & 0x1FFFFFFFu, now, 8);
+    const bool hidden = oc::AllHidden(query, now, 8);
     oc::g_answered.fetch_add(1, std::memory_order_relaxed);
     if (hidden) {
       oc::g_answered_zero.fetch_add(1, std::memory_order_relaxed);

@@ -257,12 +257,22 @@ REX_HOOK_RAW(sub_82814DA8) {  // D3DDevice_Swap
   static auto last = std::chrono::steady_clock::now();
   static uint64_t last_frames = 0;
   const auto now = std::chrono::steady_clock::now();
+  // 2026-11-30 (30 fps pacing): Swaps more than 36 ms apart (a 30 fps frame that missed its refresh) and the longest.
+  static auto last_swap = now;
+  static uint32_t late = 0;
+  static double longest = 0;
+  const double gap = std::chrono::duration<double, std::milli>(now - last_swap).count();
+  last_swap = now;
+  late += gap > 36.0;
+  longest = std::max(longest, gap);
   const double seconds = std::chrono::duration<double>(now - last).count();
   if (seconds >= 10.0) {
-    REXLOG_INFO("[frames] {} game frames in {:.1f} s: {:.2f} fps", frames - last_frames, seconds,
-                double(frames - last_frames) / seconds);
+    REXLOG_INFO("[frames] {} game frames in {:.1f} s: {:.2f} fps; {} over 36 ms, longest {:.1f} ms",
+                frames - last_frames, seconds, double(frames - last_frames) / seconds, late, longest);
     last = now;
     last_frames = frames;
+    late = 0;
+    longest = 0;
   }
 }
 

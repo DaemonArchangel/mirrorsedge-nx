@@ -539,8 +539,32 @@ bool InputSystem::IsUserConnected(uint32_t user_index) {
   return !ids.empty();
 }
 
+// mirrorsedge-nx (2026-11-30, "right stick sometimes slow, sometimes fast"): the game reads player 1's pad once a game
+// tick and turns the camera by stick x the tick's DeltaTime, so the spacing of those reads is the game thread's tick
+// length. Every 10 s: how the gaps (reads less than 2 ms apart are the same tick) fall, in ms.
+static void NoteTick() {
+  using clock = std::chrono::steady_clock;
+  static clock::time_point last = clock::now(), report = last;
+  static uint32_t bins[7] = {};  // <20, 20-30, 30-36, 36-45, 45-70, 70-150, 150+
+  static double longest = 0;
+  const clock::time_point now = clock::now();
+  const double ms = std::chrono::duration<double, std::milli>(now - last).count();
+  if (ms < 2.0) return;
+  last = now;
+  ++bins[ms < 20 ? 0 : ms < 30 ? 1 : ms < 36 ? 2 : ms < 45 ? 3 : ms < 70 ? 4 : ms < 150 ? 5 : 6];
+  longest = std::max(longest, ms);
+  if (now - report < std::chrono::seconds(10)) return;
+  report = now;
+  REXLOG_INFO("[ticks] player 1 pad reads apart, ms (<20 / 20-30 / 30-36 / 36-45 / 45-70 / 70-150 / 150+): {} / {} / {} "
+              "/ {} / {} / {} / {}, longest {:.1f}", bins[0], bins[1], bins[2], bins[3], bins[4], bins[5], bins[6],
+              longest);
+  std::fill(std::begin(bins), std::end(bins), 0u);
+  longest = 0;
+}
+
 X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
   SCOPE_profile_cpu_f("hid");
+  if (user_index == 0) NoteTick();
   // banjo-nx (2026-10-19, input latency): the late input delay (first read after a Swap) and the latency probe.
   rex::latency::BeforeInputRead();
   rex::latency::NoteInputRead();

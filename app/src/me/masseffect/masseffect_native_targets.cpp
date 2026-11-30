@@ -10880,8 +10880,14 @@ const std::array<std::pair<const uint32_t*, size_t>, 9> codes_conversion{{
       occ_generation_ = recording_ ? generation_commands_ : generation_commands_ + 1;
       return;
     }
-    // Every end of a record counts, kept or not: the render thread numbers that record's issues the same way.
-    const uint32_t seq = ++occ_seq_[address & 0x1FFFFFFFu];
+    // Every end of a record counts, kept or not, once a decoder frame (the tile passes replay an issue's end): the
+    // render thread numbers that record's Issue(END)s the same way (me/mirrorsedge_occlusion.h).
+    OccSeq& counted = occ_seq_[address & 0x1FFFFFFFu];
+    if (!counted.seq || counted.frame != frame) {
+      ++counted.seq;
+      counted.frame = frame;
+    }
+    const uint32_t seq = counted.seq;
     if (!occ_open_) return;
     occ_open_ = false;
     oc::g_pairs.fetch_add(1, std::memory_order_relaxed);
@@ -11949,7 +11955,10 @@ const std::array<std::pair<const uint32_t*, size_t>, 9> codes_conversion{{
   VkQueryPool occlusion_ = VK_NULL_HANDLE;
   bool occ_open_ = false, occ_incomplete_ = false, occ_started_ = false;
   uint32_t occ_first_ = 0, occ_seen_ = 0;
-  std::unordered_map<uint32_t, uint32_t> occ_seq_;  // first tile record -> EVENT_WRITE_ZPD ends seen (OcclusionMark)
+  struct OccSeq {
+    uint32_t seq = 0, frame = 0;
+  };
+  std::unordered_map<uint32_t, OccSeq> occ_seq_;  // end record -> frames with an EVENT_WRITE_ZPD end (OcclusionMark)
   uint64_t occ_generation_ = 0;
   // Mass Effect: two timestamps per diagnostic draw (before / after), and GPU time, fragments and draws
   // per (category, pixel shader) of the diagnostic frames since the last report.

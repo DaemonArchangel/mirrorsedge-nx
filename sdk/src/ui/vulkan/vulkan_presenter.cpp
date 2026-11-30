@@ -357,9 +357,20 @@ uint64_t PaintedSpan(size_t chunk, uint64_t from) {
 }
 
 void PaintedDumpIfTouches(uint32_t sends_in_flight) {
+  // mirrorsedge-nx (2026-11-30, 30 fps pacing): how many 60 Hz refreshes apart the images were presented (0, 1, 2, 3,
+  // 4 or more), with the breakdown; an even 30 fps is all 2s.
+  static uint64_t apart_last = 0, apart[5] = {};
+  if (PaintedActiveProfile()) {
+    const uint64_t now = PaintedNow();
+    if (apart_last) ++apart[std::min<uint64_t>(4, (now - apart_last + 8'333'333) / 16'666'667)];
+    apart_last = now;
+  }
   if (!PaintedActiveProfile() || ++g_painted_frames % 600 != 0) {
     return;
   }
+  REXLOG_INFO("[presenter] images apart, in refreshes (0 / 1 / 2 / 3 / 4+): {} / {} / {} / {} / {}", apart[0],
+              apart[1], apart[2], apart[3], apart[4]);
+  std::fill(std::begin(apart), std::end(apart), 0);
   uint64_t sum = 0;
   for (size_t i = 0; i < kChunksOfPaint; ++i) {
     sum += g_painted_ns[i];

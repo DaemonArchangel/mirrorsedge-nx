@@ -45,6 +45,7 @@ void Report();  // app/src/cpu/banjo_hot_guest.cpp: at most once every 10 s
 #include <vector>
 
 #include <rex/graphics/xenos.h>
+#include "renut_engine/display_sync.h"
 #include <rex/kernel/xboxkrnl/video.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
@@ -450,6 +451,27 @@ REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_real, 0, "Mirror's Edge",
                      "0 = off (every query reads 'visible'), 1 = results made and counted only, 2 = Unreal reads them "
                      "(in-run A/B target 73)")
     .range(0, 2)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// 2026-11-30 (owner, run 187: "raise occlusion wideness, some objects don't load in time and light sources get
+// disabled"): the results come back a few frames late, so each query box is tested larger than the primitive's
+// bounds (banjo_hot_shard_4.cpp), never past the view's near plane.
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_margin_pct, 30, "Mirror's Edge",
+                     "mirrorsedge_occlusion_real: percent added to each query box's extent (0 = the game's own boxes)")
+    .range(0, 400)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_margin_units, 100, "Mirror's Edge",
+                     "mirrorsedge_occlusion_real: world units added to each query box's extent on every axis")
+    .range(0, 2000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_big_units, 1000, "Mirror's Edge",
+                     "mirrorsedge_occlusion_real: primitives with a half-extent of at least this many units (buildings, "
+                     "big walls) are never culled by occlusion (0 = no limit)")
+    .range(0, 100000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_small_units, 48, "Mirror's Edge",
+                     "mirrorsedge_occlusion_real: primitives whose largest half-extent is at most this many units "
+                     "(lamp glows, flare sources, sprites) are never culled by occlusion (0 = none)")
+    .range(0, 2000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_ring_zpd_queued, true, "Banjo",
                     "banjo_ring_decoder: occlusion query writes (EVENT_WRITE_ZPD) are queued for the executor in stream "
@@ -1389,6 +1411,10 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     sync_queries_ = REXCVAR_GET(banjo_ring_sync_queries);
     occlusion_real_ = REXCVAR_GET(mirrorsedge_occlusion_real) != 0;
     ::me::occlusion::g_mode.store(REXCVAR_GET(mirrorsedge_occlusion_real), std::memory_order_relaxed);
+    ::me::occlusion::g_margin_scale = 1.0f + float(REXCVAR_GET(mirrorsedge_occlusion_margin_pct)) / 100.0f;
+    ::me::occlusion::g_margin_units = float(REXCVAR_GET(mirrorsedge_occlusion_margin_units));
+    ::me::occlusion::g_big_units = float(REXCVAR_GET(mirrorsedge_occlusion_big_units));
+    ::me::occlusion::g_small_units = float(REXCVAR_GET(mirrorsedge_occlusion_small_units));
     g_no_pairing_check = g_no_pairing && REXCVAR_GET(banjo_cpu_verify);
     direct::g_verify_all = REXCVAR_GET(banjo_cpu_verify) || REXCVAR_GET(banjo_diag_records_check_all);
     direct_check_ = int32_t(check_identity_);
@@ -1599,6 +1625,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   }
   bool sync_fences_ = false, sync_queries_ = true;
   bool occlusion_real_ = false;  // mirrorsedge_occlusion_real
+  uint32_t occ_last_begin_ = 0;  // OcclusionQuery: the latest begin ZPD's address (0 after its end)
   uint64_t guest_syncs_ = 0, report_guest_syncs_ = 0;
   uint64_t guest_syncs_by_kind_[kSyncKinds] = {}, report_syncs_by_kind_[kSyncKinds] = {};
 
@@ -1824,8 +1851,16 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       auto* counts =
           memory_->TranslatePhysical<xenos::xe_gpu_depth_sample_counts*>(address);
       const uint32_t finished = rex::byte_swap(uint32_t(0xFFFFFEED));
-      const bool end = counts->ZPass_A == finished || counts->ZPass_B == finished ||
-                       counts->ZFail_A == finished || counts->ZFail_B == finished;
+      const bool marked = counts->ZPass_A == finished || counts->ZPass_B == finished ||
+                          counts->ZFail_A == finished || counts->ZFail_B == finished;
+      // Run 186: the sentinel can be gone by the time this runs. The executor runs behind the game, and when the game
+      // ends the same query again before this one's end is executed, the memset below wipes the newer sentinel, so the
+      // newer end read as a begin: no result, and that record's ends numbered one short ever after (results applied
+      // to another issue's primitives: buildings culled for a frame). An end is also the address 0x20 below the begin
+      // just seen (begin = record + 0x20, end = record + 0, run 176's log).
+      const bool end = marked || (occ_last_begin_ && address + 0x20 == occ_last_begin_);
+      if (end && !marked) ::me::occlusion::g_end_unmarked.fetch_add(1, std::memory_order_relaxed);
+      occ_last_begin_ = end ? 0 : address;
       std::memset(counts, 0, sizeof(*counts));
       // SDK fallback: begin = 0, end = 1000 samples.
       if (end) counts->Total_A = counts->ZPass_A = 1000;
@@ -1872,6 +1907,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     // none comes for 1.5 periods (the display asleep). On the timer the guest's vblank drifted against the display and
     // 30 fps frames came out uneven (fnxf_xiii). Looked for at every tick: the display's thread may start later.
     static const bool follow_display = REXCVAR_GET(banjo_vblank_from_display);
+    // mirrorsedge-nx (2026-11-30, 30 fps pacing): nothing else starts the display's thread with this renderer (the
+    // Katamari frame limiter and the deko3d presenter do in the others); it needs banjo_display_sync.
+    if (follow_display) banjo::display_sync::Start();
     while (active_.load(std::memory_order_acquire)) {
       if (follow_display && rex::graphics::g_display_refresh_wait) {
         const uint64_t period_ns = uint64_t(1e9 / hz);
@@ -5697,17 +5735,20 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       auto g = [](std::atomic<uint64_t>& a) { return a.load(std::memory_order_relaxed); };
       REXLOG_INFO("[native] real occlusion (mirrorsedge_occlusion_real {}, cumulative): renderer: {} query pairs, {} "
                   "without a draw, {} split over submissions, {} without room; {} results sent ({} dropped); game: {} "
-                  "batched issues ({} without a record), results matched {} / not {} (record never batched {}, past the history {}, "
-                  "record out of step {}; {} records lost step), {} of them 0 samples; lag -4..11: {}; GetData answered "
-                  "{}, {} of them 0",
+                  "Issue(END)s ({} without a record, {} tiled), results matched {} / not {} (record never ended {}, past the "
+                  "history {}, record out of step {}; {} records lost step); issues applied {} ({} with 0 samples), "
+                  "{} incomplete; lag -4..11: {}; GetData answered {}, {} of them 0; ends without their sentinel {}; never "
+                  "culled: {} big, {} small",
                   oc::g_mode.load(std::memory_order_relaxed), g(oc::g_pairs), g(oc::g_pairs_no_draw),
                   g(oc::g_pairs_split), g(oc::g_no_room), g(oc::g_pushed), g(oc::g_dropped), g(oc::g_issues),
-                  g(oc::g_no_record), g(oc::g_matched), g(oc::g_unmatched), g(oc::g_unmatched_record),
-                  g(oc::g_unmatched_old), g(oc::g_unmatched_other), g(oc::g_desynced), g(oc::g_zero), [&] {
+                  g(oc::g_no_record), g(oc::g_tiled), g(oc::g_matched), g(oc::g_unmatched), g(oc::g_unmatched_record),
+                  g(oc::g_unmatched_old), g(oc::g_unmatched_other), g(oc::g_desynced), g(oc::g_applied), g(oc::g_zero),
+                  g(oc::g_incomplete), [&] {
                     std::string s;
                     for (auto& l : oc::g_lag) s += std::to_string(g(l)) + " ";
                     return s;
-                  }(), g(oc::g_answered), g(oc::g_answered_zero));
+                  }(), g(oc::g_answered), g(oc::g_answered_zero), g(oc::g_end_unmarked),
+                  g(oc::g_exempt_big), g(oc::g_exempt_small));
     }
     REXLOG_INFO("[native] indirect buffers run (cumulative): {}, of them a range already run in the same frame (tile "
                 "passes) {} ({} words)", indirect_runs_, indirect_repeats_, indirect_repeat_words_);

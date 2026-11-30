@@ -1,0 +1,146 @@
+diff --git a/src/nouveau/vulkan/nvk_device_memory.c b/src/nouveau/vulkan/nvk_device_memory.c
+index e27a482527c..ec8abcc8273 100644
+--- a/src/nouveau/vulkan/nvk_device_memory.c
++++ b/src/nouveau/vulkan/nvk_device_memory.c
+@@ -123,6 +123,25 @@ nvk_GetMemoryFdPropertiesKHR(VkDevice device,
+    return VK_SUCCESS;
+ }
+ 
++#ifdef __SWITCH__
++/* mirrorsedge-nx (2026-11-30): a texture pool's slabs. Without this every
++ * block-linear image bound into a non-dedicated slab reserves a VA of its own
++ * and maps the slab's range into it with the image's pte_kind
++ * (nvk_image_plane_bind): two nvhost-as ioctls, 3-4 ms each while the GPU is
++ * busy. The next vkAllocateMemory on this thread (no dedicated info) maps the
++ * memory's own VA with GENERIC_16BX2 instead, without fixing its layout
++ * (NVKMD_MEM_VA_KIND_ONLY), and images of that kind bind at the slab's VA +
++ * offset with no ioctl.
++ */
++static __thread bool nvk_switch_next_alloc_block_linear;
++
++void
++nvk_switch_next_memory_block_linear(void)
++{
++   nvk_switch_next_alloc_block_linear = true;
++}
++#endif
++
+ enum nvk_memory_init {
+    NVK_MEMORY_INIT_NONE,
+    NVK_MEMORY_INIT_ZERO,
+@@ -224,9 +243,19 @@ nvk_AllocateMemory(VkDevice device,
+ #endif
+    }
+ 
+-   const enum nvkmd_mem_flags flags =
++   enum nvkmd_mem_flags flags =
+       nvk_memory_type_flags(type, handle_types, pinned_to_vram);
+ 
++#ifdef __SWITCH__
++   if (nvk_switch_next_alloc_block_linear) {
++      nvk_switch_next_alloc_block_linear = false;
++      if (dedicated_info == NULL && not_shared) {
++         pte_kind = 0xfe; /* NV_MMU_PTE_KIND_GENERIC_16BX2 (gm107 dev_mmu.h) */
++         flags |= NVKMD_MEM_VA_KIND_ONLY;
++      }
++   }
++#endif
++
+    const uint64_t aligned_size =
+       align64(pAllocateInfo->allocationSize, alignment);
+ 
+diff --git a/src/nouveau/vulkan/nvk_device_memory.h b/src/nouveau/vulkan/nvk_device_memory.h
+index cfceeae5352..3b3744e9d81 100644
+--- a/src/nouveau/vulkan/nvk_device_memory.h
++++ b/src/nouveau/vulkan/nvk_device_memory.h
+@@ -25,6 +25,13 @@ struct nvk_device_memory {
+ VK_DEFINE_NONDISP_HANDLE_CASTS(nvk_device_memory, vk.base, VkDeviceMemory,
+                                VK_OBJECT_TYPE_DEVICE_MEMORY)
+ 
++#ifdef __SWITCH__
++/* mirrorsedge-nx: the next vkAllocateMemory on this thread maps the memory's
++ * own VA block-linear (nvk_device_memory.c).
++ */
++void nvk_switch_next_memory_block_linear(void);
++#endif
++
+ extern const VkExternalMemoryProperties nvk_opaque_fd_mem_props;
+ extern const VkExternalMemoryProperties nvk_dma_buf_mem_props;
+ 
+diff --git a/src/nouveau/vulkan/nvk_image.c b/src/nouveau/vulkan/nvk_image.c
+index 69d016503fa..7b62a3cb5b4 100644
+--- a/src/nouveau/vulkan/nvk_image.c
++++ b/src/nouveau/vulkan/nvk_image.c
+@@ -1655,9 +1692,31 @@ nvk_image_plane_bind(struct nvk_device *dev,
+    assert(offset_B % plane->plane_align_B == 0);
+ 
+    const bool not_shared = !(mem->mem->flags & NVKMD_MEM_SHARED);
++   /* mirrorsedge-nx: a slab whose own VA already has this plane's kind
++    * (nvk_switch_next_memory_block_linear): bind at its VA, no ioctl.
++    */
++   const bool slab_kind = (mem->mem->flags & NVKMD_MEM_VA_KIND_ONLY) != 0;
+ 
+-   if (plane->nil.pte_kind != 0) {
+-      if (mem->dedicated_image == image && image->can_compress && not_shared) {
++   if (slab_kind && plane->nil.pte_kind == mem->mem->va->pte_kind) {
++      plane->addr = mem->mem->va->addr + offset_B;
++   } else if (plane->nil.pte_kind != 0 || slab_kind) {
++      /* In such a slab a plane of another kind, pitch included, still needs
++       * a VA of its own: the slab's VA would give it the slab's kind.
++       */
++      if (plane->nil.pte_kind == 0) {
++         const uint64_t va_size_B =
++            align64(plane->nil.size_B, plane->plane_align_B);
++         VkResult result =
++            nvkmd_dev_alloc_va(dev->nvkmd, &dev->vk.base, 0, 0, va_size_B,
++                               plane->plane_align_B, 0, &plane->va);
++         if (result != VK_SUCCESS)
++            return result;
++         plane->addr = plane->va->addr;
++         result = nvkmd_va_bind_mem(plane->va, &image->vk.base, 0, mem->mem,
++                                    offset_B, plane->va->size_B);
++         if (result != VK_SUCCESS)
++            return result;
++      } else if (mem->dedicated_image == image && image->can_compress && not_shared) {
+          image->is_compressed = true;
+          plane->addr = mem->mem->va->addr + offset_B;
+       } else {
+diff --git a/src/nouveau/vulkan/nvkmd/nvkmd.h b/src/nouveau/vulkan/nvkmd/nvkmd.h
+index 77052748ea9..d125e6edde4 100644
+--- a/src/nouveau/vulkan/nvkmd/nvkmd.h
++++ b/src/nouveau/vulkan/nvkmd/nvkmd.h
+@@ -61,6 +61,13 @@ enum nvkmd_mem_flags {
+     * CPU/GPU snooping may also require this for coherent host memory.
+     */
+    NVKMD_MEM_GPU_UNCACHED = 1 << 6,
++
++   /** mirrorsedge-nx (Switch): the memory's own VA carries the tiled
++    * allocation's pte_kind, but its layout is not fixed to it, so images of
++    * another kind may still alias it through VAs of their own (a texture
++    * sub-allocation pool).
++    */
++   NVKMD_MEM_VA_KIND_ONLY = 1 << 7,
+ };
+ 
+ #define NVKMD_MEM_PLACEMENT_FLAGS \
+diff --git a/src/nouveau/vulkan/nvkmd/switch/nvkmd_switch_dev.c b/src/nouveau/vulkan/nvkmd/switch/nvkmd_switch_dev.c
+index ac476453635..8610be504f2 100644
+--- a/src/nouveau/vulkan/nvkmd/switch/nvkmd_switch_dev.c
++++ b/src/nouveau/vulkan/nvkmd/switch/nvkmd_switch_dev.c
+@@ -776,9 +789,13 @@ nvkmd_switch_dev_alloc_mem_impl(struct nvkmd_switch_dev *dev,
+            * VAs with several PTE kinds/tile modes.  Only allocations created
+            * for a known tiled layout are immutable/exportable identities.
+            */
+-          .valid = pte_kind != 0 || tile_mode != 0,
+-          .pte_kind = pte_kind,
+-          .tile_mode = tile_mode,
++          .valid = (pte_kind != 0 || tile_mode != 0) &&
++                   !(flags & NVKMD_MEM_VA_KIND_ONLY),
++          /* An open layout names no kind (nouveau_horizon_memory_layout_valid);
++           * with NVKMD_MEM_VA_KIND_ONLY only the VA below gets pte_kind.
++           */
++          .pte_kind = (flags & NVKMD_MEM_VA_KIND_ONLY) ? 0 : pte_kind,
++          .tile_mode = (flags & NVKMD_MEM_VA_KIND_ONLY) ? 0 : tile_mode,
+        },
+    };
+    enum nouveau_horizon_status status = nouveau_horizon_memory_create(

@@ -1,0 +1,61 @@
+--- src/nouveau/vulkan/nvk_shader.c.orig	2026-11-29 07:26:32.121408712 -0300
++++ src/nouveau/vulkan/nvk_shader.c	2026-11-29 07:26:47.467776229 -0300
+@@ -89,7 +89,7 @@
+       /* NFSMW: revision of our NAK fixes. It is hashed into the pipeline cache UUID and the disk cache
+        * keys, and on Horizon the build id is the package version, so without it the old (miscompiled) shaders
+        * would be reused. 1 = SM50 FADD32I dropped .SAT. Bump it with every NAK fix. */
+-      | (UINT64_C(1) << 24)
++      | (UINT64_C(2) << 24) /* 2 = mirrorsedge-nx varying link (nvk_link_varyings_me) */
+       | (nak_flags << 48);
+ }
+ 
+@@ -1363,6 +1363,40 @@
+    return VK_SUCCESS;
+ }
+ 
++/* mirrorsedge-nx (2026-11-29): links the last pre-raster stage to the fragment shader of the same pipeline. NAK
++ * compiles each stage alone, so an output the fragment shader never reads was still stored (as 0 when the SPIR-V
++ * left it unwritten, by nir_lower_undef_to_zero) and stayed in the vertex's attribute map: the game's skinned
++ * vertex shaders wrote 22 vec4 attributes a vertex where their pixel shaders read 4. Without a fragment shader but
++ * with the fragment state (a depth-only pipeline, not a pre-raster library) no generic output is read.
++ */
++static void
++nvk_link_varyings_me(uint32_t shader_count, struct vk_shader_compile_info *infos,
++                     const struct vk_graphics_pipeline_state *state)
++{
++   nir_shader *producer = NULL, *consumer = NULL;
++   for (uint32_t i = 0; i < shader_count; i++) {
++      if (infos[i].stage == MESA_SHADER_VERTEX || infos[i].stage == MESA_SHADER_TESS_EVAL ||
++          infos[i].stage == MESA_SHADER_GEOMETRY)
++         producer = infos[i].nir; /* stage order: the last one feeds the rasterizer */
++      else if (infos[i].stage == MESA_SHADER_FRAGMENT)
++         consumer = infos[i].nir;
++   }
++   if (producer == NULL)
++      return;
++
++   bool progress;
++   if (consumer != NULL) {
++      progress = nir_remove_unused_varyings(producer, consumer);
++   } else {
++      if (state == NULL || state->ms == NULL)
++         return;
++      uint64_t none[4] = { 0 }, none_patches[4] = { 0 };
++      progress = nir_remove_unused_io_vars(producer, nir_var_shader_out, none, none_patches);
++   }
++   if (progress)
++      NIR_PASS(_, producer, nir_opt_dce);
++}
++
+ static VkResult
+ nvk_compile_shaders(struct vk_device *vk_dev,
+                     uint32_t shader_count,
+@@ -1374,6 +1408,8 @@
+ {
+    struct nvk_device *dev = container_of(vk_dev, struct nvk_device, vk);
+ 
++   nvk_link_varyings_me(shader_count, infos, state);
++
+    for (uint32_t i = 0; i < shader_count; i++) {
+       VkResult result = nvk_compile_shader(dev, &infos[i], state,
+                                            pAllocator, &shaders_out[i]);

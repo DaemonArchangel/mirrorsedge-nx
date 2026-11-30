@@ -1,0 +1,36 @@
+# mirrorsedge-nx (Mirror's Edge, Xbox 360, title 45410850) - ReXGlue codegen configuration.
+# Internal project name stays "renut" so the base's CMake, post-codegen passes and renderer glue work unchanged.
+# Function boundaries come from GaetanVigner/MirrorsEdgeRewrite (config/overrides.toml, config/discovered-functions.toml).
+
+includes = [
+"config/renut_funcs.toml",
+"config/renut_hooks.toml",
+"overrides.toml",
+]
+
+# The base's codegen keys that need no per-game audit (they change how the C++ is written, not what the guest sees).
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+# Not yet: non_volatile_as_local, elide_lr_stores, non_argument_as_local (each needs this game's audit first:
+# tools/read_before_write.py, tools/non_argument_audit.py).
+
+project_name = "renut"
+file_path = "assets/default.xex"
+out_directory_path = "generated"
+
+[functions]

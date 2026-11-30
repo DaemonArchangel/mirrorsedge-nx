@@ -1,0 +1,56 @@
+# mirrorsedge-nx
+
+Mirror's Edge (Xbox 360, 2008) recompiled to run natively on a Nintendo Switch as homebrew. The game's PowerPC code is
+translated to ARM64 ahead of time with rexglue, and its GPU commands go to a Vulkan renderer on Mesa's NVK driver.
+
+It's built on renut_nx_ultimate_base (katamari-nx with reNut's renderer). The Mirror's Edge code lives in `app/src/me`,
+and `docs/mirrorsedge-notes.md` logs every fix and measurement.
+
+This repository holds no game files and nothing made from them: no generated code, no NRO, no shader library, no icon.
+You need your own copy of the game to build or run it.
+
+## Running it
+
+You need a Switch running Atmosphere and the Xbox 360 game's files (an extracted disc with `default.xex` and `TdGame/`).
+
+1. Extract the SD package to the root of the SD card. It holds `switch/mirrorsedge-nx/` with the NRO, `mirrorsedge.toml`
+   and the shader library (`banjo_shaders.mesp` and its `.idx`).
+2. Copy the game's files into `switch/mirrorsedge-nx/game_root/`, so `game_root/default.xex` and `game_root/TdGame/`
+   exist.
+3. Start `mirrorsedge-nx.nro` with full RAM: open the homebrew menu through a game (hold R) or use a forwarder. The
+   album applet doesn't have enough memory.
+
+The first start takes longer while the game indexes its files and fills the pipeline cache. Settings are in
+`mirrorsedge.toml`.
+
+## Performance
+
+Measured at the start of each chapter in handheld mode, with horizon-oc at CPU 1224 MHz, GPU 614 MHz and RAM 2333 MHz,
+and HDR and dynamic shadows cut in a locally edited Coalesced.ini:
+
+| Chapter | Map | fps |
+| --- | --- | --- |
+| Prologue | Edge_p | 27-29 |
+| 1 | Escape_p | 49 |
+| 2 | Stormdrain_p | 32 |
+| 3 | Cranes_p | 35 |
+| 4 | Subway_p | 30 |
+| 5 | Mall_p | 37-42 |
+| 6 | Factory_p | 29 |
+| 7 | Boat_p | 30 |
+| 8 | Convoy_p | 34 |
+| 9 | Scraper_p | 35 |
+
+The game's own render thread sets the frame rate in most scenes (about 11 us of CPU per draw call), so the CPU clock
+matters more than the GPU clock. The SD package runs the disc's unedited Coalesced.ini, which costs a few fps where the
+GPU is the limit.
+
+## Building
+
+`docs/building.md` covers the toolchain and the steps. Point `app/assets` at the folder with `default.xex`. The Switch
+build used for the numbers above is `ninja -C app/out/switch-pgo-use` (PGO and LTO, profile in `pgo-inplace/`).
+
+## License
+
+GPL-3.0, see `LICENSE`. Third-party code and its licenses are listed in `THIRD_PARTY_NOTICES.md`. Mirror's Edge is a
+trademark of Electronic Arts. This project isn't affiliated with EA or DICE.

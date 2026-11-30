@@ -1,0 +1,7 @@
+# Manual analysis fixes for Mirror's Edge (default.xex).
+
+[functions]
+# Branch targets the analyzer does not reach.
+0x82A5F260 = {}
+0x82A78D78 = {}
+0x82667FD0 = {}

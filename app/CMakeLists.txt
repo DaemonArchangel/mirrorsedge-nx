@@ -1012,7 +1012,8 @@ target_include_directories(renut PRIVATE
     src/me
     src/me/masseffect
     src/me/masseffect/shaders
-    "${REXSDK_DIR}/src/core")
+    "${REXSDK_DIR}/src/core"
+    "${REXSDK_DIR}/thirdparty/crypto")  # TinySHA1.hpp (mirrorsedge_native_hooks.cpp)
 
 # CPU-only SDK sources the native renderer reuses (draw-extent estimation, shader microcode interpretation): the
 # GPU plugin's private symbols cannot satisfy application-side use.

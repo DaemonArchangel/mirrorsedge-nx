@@ -68,6 +68,11 @@ Libraries used by the SDK, the NRO and the code generator, in `sdk/thirdparty`, 
 Only for builds on a computer or for the tests, never in the Switch NRO: SDL3 (zlib), the Vulkan loader (Apache-2.0),
 Catch2 (BSL-1.0).
 
+The Switch button glyphs of the game's prompts (`app/src/me/mirrorsedge_switch_buttons.inc`, made by
+`tools/me_switch_buttons.py`) and of the launcher (`launcher/romfs`) are from
+[Xelu's Free Controller & Key Prompts](https://thoseawesomeguys.com/prompts/) by Nicolae "Xelu" Berbece, public domain
+(CC0).
+
 ### FFmpeg and libmspack (LGPL)
 
 Everything needed to rebuild and relink the NRO with a modified version of either library is in this repository and in

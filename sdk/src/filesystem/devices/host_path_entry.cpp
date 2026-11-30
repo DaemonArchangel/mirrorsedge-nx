@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <list>
 #include <mutex>
 
@@ -85,7 +86,30 @@ size_t DropAllParked() {
   return all.size();
 }
 
+// mirrorsedge-nx (2026-11-30): SetContentPatcher's file, served from memory.
+class PatchedFileHandle final : public FileHandle {
+ public:
+  PatchedFileHandle(const std::filesystem::path& path, std::vector<uint8_t> bytes)
+      : FileHandle(path), bytes_(std::move(bytes)) {}
+  bool Read(size_t offset, void* buffer, size_t length, size_t* out_bytes_read) override {
+    const size_t n = offset < bytes_.size() ? std::min(length, bytes_.size() - offset) : 0;
+    if (n) std::memcpy(buffer, bytes_.data() + offset, n);
+    *out_bytes_read = n;
+    return true;
+  }
+  bool Write(size_t, const void*, size_t, size_t*) override { return false; }
+  bool SetLength(size_t) override { return false; }
+  void Flush() override {}
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
+ContentPatcher g_patcher;
+
 }  // namespace
+
+void SetContentPatcher(const ContentPatcher& patcher) { g_patcher = patcher; }
 
 StatsKeepOpen ReadStatsKeepOpen() {
   StatsKeepOpen s;
@@ -404,6 +428,15 @@ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
     file_handle = OpenSfdHevc(std::move(file_handle));  // logs why when it is not a valid .hevc movie
     if (!file_handle) {
       return X_STATUS_NO_SUCH_FILE;
+    }
+  }
+  // mirrorsedge-nx (2026-11-30): a game's rewrite of this file (SetContentPatcher), read-only opens of plain files.
+  if (g_patcher.wants && !packed() && is_read_only() && g_patcher.wants(path())) {
+    std::vector<uint8_t> bytes(size_);
+    size_t read = 0;
+    if (file_handle->Read(0, bytes.data(), bytes.size(), &read) && read == bytes.size() &&
+        g_patcher.patch(path(), bytes) && bytes.size() == size_) {
+      file_handle = std::make_unique<PatchedFileHandle>(host_path_, std::move(bytes));
     }
   }
   *out_file = new HostPathFile(desired_access, this, std::move(file_handle));

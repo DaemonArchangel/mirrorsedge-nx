@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -109,6 +110,16 @@ class FileHandle {
 
   std::filesystem::path path_;
 };
+
+// mirrorsedge-nx (2026-11-30): a game's own rewrite of a read-only game file, applied when the guest opens it
+// (HostPathEntry::Open). `wants` is asked first with the file's path on its device (cheap: called on every open);
+// `patch` then gets the whole file and may change its bytes but not its size (the guest sees the size the
+// directory listing gave). true: the guest reads the patched copy, served from memory.
+struct ContentPatcher {
+  bool (*wants)(const std::string& path) = nullptr;
+  bool (*patch)(const std::string& path, std::vector<uint8_t>& bytes) = nullptr;
+};
+void SetContentPatcher(const ContentPatcher& patcher);
 
 struct FileInfo {
   enum class Type {

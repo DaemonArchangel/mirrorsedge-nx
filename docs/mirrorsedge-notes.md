@@ -1041,5 +1041,23 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       and the "N / 56" counter) and retries the close; ALBUM_DIR= fetches the owner's album shots, SAVE_FETCH= the SD
       save; drive_legs.sh / drive_menu.sh drive to the training ground / main menu for in-run A/B shots. nxdbg get
       cannot read the running game's log (the open file gives an I/O error): fetch it after the close.
+    - Switch text and buttons (2026-11-30, the owner: "replace ingame text about xbox 360 so it says Nintendo
+      Switch? and replace controller glyphs?"). Both at run time, nothing of the game's in the repository:
+      `mirrorsedge_switch_text` rewrites TdGame/Localization/Coalesced.<lang> as the game opens it
+      (rex::filesystem::SetContentPatcher; the guest sees the listing's size, so the file keeps it: blank and ';'
+      lines go, newlines pad) and puts its SHA-1 in the ini table. Not the PS3.<lang> sections (never shown; in
+      Spanish they leave no room). Host check: every language keeps its size and parses (int 2 places, deu 2,
+      fra 2, esn 8, ita 3, rus 7). `mirrorsedge_switch_buttons` swaps the button font's two pages
+      (UI_Fonts_XboxButtons, 256x256 DXT5, XXH3 0x3438966445e8b2d0 and 0xf5aaebd1a2061a7f of the untiled host-order
+      base) for Xelu's Switch glyphs (tools/me_switch_buttons.py -> app/src/me/mirrorsedge_switch_buttons.inc),
+      face buttons by position, A/B and X/Y cells swapped when input_xbox_layout is false. Run 191 (swtext191.nro,
+      block_occ189, renut_282): "Coalesced.rus: Xbox 360 -> Nintendo Switch in 7 places", the autosave notice says
+      "Nintendo Switch", the large page matched and the prompts show the Switch's B / Y / A; texture pool ON, save
+      unchanged. Left: "START" in the title's text and the Xbox 360 controller picture of the Controls screen.
+    - The Controls screen's picture (TdUIResources_Xbox.360Pad in Startup_<lang>: 1024x1024 DXT5, the pad and the
+      lines to the labels' brackets, XXH3 0x66d4d38df387ff25) -> switch_pad.dds beside the NRO
+      (`mirrorsedge_switch_pad`), made by tools/me_switch_pad.py from the owner's photo of a Switch OLED (Nintendo's
+      product shot: kept out of the repository and releases) with the brackets redrawn and new lines to the Switch's
+      buttons (face buttons by position). console-logs/install_play.sh PAD=<file> uploads it.
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

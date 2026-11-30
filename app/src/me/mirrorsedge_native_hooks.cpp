@@ -25,15 +25,23 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <string>
+#include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/ppc.h>
 #include <rex/system/kernel_state.h>
 
+#define XXH_FORCE_MEMORY_ACCESS 0  // as in masseffect_native_draws.cpp
+#define XXH_INLINE_ALL
+#include <xxhash.h>
+
+#include "TinySHA1.hpp"
 #include "me/me_native_system.h"
 #include "me/me_verify.h"
 
@@ -305,4 +313,269 @@ void MirrorsEdgePatchCoalescedHash() {
   }
   std::memcpy(hash, sha, 20);
   REXLOG_INFO("[mirrorsedge] Coalesced.ini SHA-1 in the game's table set to {}", hex);
+}
+
+// mirrorsedge-nx (2026-11-30, the owner: "replace ingame text about xbox 360 so it says Nintendo Switch"): the
+// localized text (TdGame/Localization/Coalesced.<lang>) gets "Nintendo Switch" for "Xbox 360" as the game opens it
+// (rex::filesystem::SetContentPatcher, served from memory; the files on the SD are not touched).
+// The file: u32 BE count of strings, then name and text in turn, each an s32 BE length (negative: that many UTF-16LE
+// characters, else bytes; both with the NUL) and the characters. The guest sees the size the directory listing gave,
+// so the patched file keeps it: blank and ';' comment lines go (the ini reader skips them) and newlines at the end of
+// the last text make up the rest. The game checks each ini against a {name, SHA-1} table in the image (the
+// Coalesced.ini note above): the patched file's SHA-1 goes in its entry.
+REXCVAR_DEFINE_BOOL(mirrorsedge_switch_text, true, "Mirror's Edge",
+                    "The game's text says Nintendo Switch where it says Xbox 360 (patched as it is read)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+
+struct CoalescedString {
+  bool wide;
+  std::u16string text;  // without the NUL; a byte string's bytes widened
+};
+
+bool ParseCoalesced(const std::vector<uint8_t>& b, std::vector<CoalescedString>& out) {
+  if (b.size() < 4) return false;
+  const uint32_t count = Load32(b.data(), 0);
+  size_t o = 4;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (o + 4 > b.size()) return false;
+    const int32_t n = int32_t(Load32(b.data(), uint32_t(o)));
+    o += 4;
+    CoalescedString s{n < 0, {}};
+    const size_t chars = size_t(n < 0 ? -int64_t(n) : n), bytes = chars * (s.wide ? 2 : 1);
+    if (o + bytes > b.size()) return false;
+    for (size_t c = 0; c + 1 < chars; ++c)
+      s.text += s.wide ? char16_t(b[o + 2 * c] | b[o + 2 * c + 1] << 8) : char16_t(b[o + c]);
+    o += bytes;
+    out.push_back(std::move(s));
+  }
+  return o == b.size();
+}
+
+void WriteCoalesced(const std::vector<CoalescedString>& strings, std::vector<uint8_t>& b) {
+  b.clear();
+  auto put32 = [&](uint32_t v) {
+    for (int s = 24; s >= 0; s -= 8) b.push_back(uint8_t(v >> s));
+  };
+  put32(uint32_t(strings.size()));
+  for (const CoalescedString& s : strings) {
+    const int32_t chars = int32_t(s.text.size() + 1);
+    put32(uint32_t(s.wide ? -chars : chars));
+    for (char16_t c : s.text) {
+      b.push_back(uint8_t(c));
+      if (s.wide) b.push_back(uint8_t(c >> 8));
+    }
+    b.push_back(0);
+    if (s.wide) b.push_back(0);
+  }
+}
+
+size_t CoalescedBytes(const std::vector<CoalescedString>& strings) {
+  size_t n = 4;
+  for (const CoalescedString& s : strings) n += 4 + (s.text.size() + 1) * (s.wide ? 2 : 1);
+  return n;
+}
+
+// "Xbox 360" (any case, a space or a no-break space between) -> "Nintendo Switch", "XBOX 360" -> "NINTENDO SWITCH".
+int ReplaceXbox360(std::u16string& t) {
+  int replaced = 0;
+  auto lower = [](char16_t c) { return c >= 'A' && c <= 'Z' ? char16_t(c + 32) : c; };
+  for (size_t i = 0; i + 8 <= t.size(); ++i) {
+    if (lower(t[i]) != 'x' || lower(t[i + 1]) != 'b' || lower(t[i + 2]) != 'o' || lower(t[i + 3]) != 'x' ||
+        (t[i + 4] != ' ' && t[i + 4] != 0xA0) || t[i + 5] != '3' || t[i + 6] != '6' || t[i + 7] != '0')
+      continue;
+    const bool upper = t[i + 1] == 'B';
+    std::u16string with = upper ? u"NINTENDO SWITCH" : u"Nintendo Switch";
+    with[8] = t[i + 4];
+    t.replace(i, 8, with);
+    i += with.size() - 1;
+    ++replaced;
+  }
+  return replaced;
+}
+
+// Drops the blank and ';' comment lines of an ini text; how many characters went.
+size_t DropBlankAndComments(std::u16string& t) {
+  std::u16string out;
+  out.reserve(t.size());
+  for (size_t at = 0; at < t.size();) {
+    size_t end = t.find(u'\n', at);
+    end = end == std::u16string::npos ? t.size() : end + 1;
+    size_t first = at;
+    while (first < end && (t[first] == ' ' || t[first] == '\t' || t[first] == '\r' || t[first] == '\n')) ++first;
+    if (first < end && t[first] != ';') out.append(t, at, end - at);
+    at = end;
+  }
+  const size_t gone = t.size() - out.size();
+  t.swap(out);
+  return gone;
+}
+
+std::string Lower(std::string s) {
+  for (char& c : s) c = c == '/' ? '\\' : char(std::tolower((unsigned char)c));
+  return s;
+}
+
+bool WantsLocalization(const std::string& path) {
+  const std::string p = Lower(path);
+  const std::string tail = "localization\\coalesced.";
+  return p.size() >= tail.size() + 3 && p.compare(p.size() - tail.size() - 3, tail.size(), tail) == 0;
+}
+
+// The rewrite itself: how many places say Nintendo Switch now (0: the file is left as it is, `why` says why if it
+// is not just that nothing said Xbox 360). The bytes keep their size.
+int SwitchText(std::vector<uint8_t>& bytes, std::string& why) {
+  std::vector<CoalescedString> strings;
+  if (!ParseCoalesced(bytes, strings)) {
+    why = "not a coalesced file as expected";
+    return 0;
+  }
+  // Not the PS3 strings (Localization\<LANG>\PS3.<lang>): this build never shows them, and in Spanish they leave
+  // no room for the rest.
+  int replaced = 0;
+  for (size_t i = 1; i < strings.size(); i += 2)
+    if (strings[i - 1].text.find(u"\\PS3.") == std::u16string::npos) replaced += ReplaceXbox360(strings[i].text);
+  if (!replaced) return 0;
+  for (size_t i = 1; i < strings.size(); i += 2) DropBlankAndComments(strings[i].text);
+  // Newlines at the end of the last text of the right width make up the size.
+  const size_t now = CoalescedBytes(strings);
+  if (now > bytes.size()) {
+    why = "the text with Nintendo Switch is " + std::to_string(now - bytes.size()) + " bytes over the file's size";
+    return 0;
+  }
+  size_t missing = bytes.size() - now;
+  for (size_t i = strings.size() - 1; missing && i > 0; i -= 2) {
+    if (strings[i].wide && missing % 2) continue;
+    strings[i].text.append(strings[i].wide ? missing / 2 : missing, u'\n');
+    missing = 0;
+  }
+  if (missing) {
+    why = "can't pad the text to the file's size";
+    return 0;
+  }
+  WriteCoalesced(strings, bytes);
+  return replaced;
+}
+
+bool PatchLocalization(const std::string& path, std::vector<uint8_t>& bytes) {
+  const std::string name = path.substr(path.find_last_of("\\/") + 1);
+  std::vector<uint8_t> patched = bytes;
+  std::string why;
+  const int replaced = SwitchText(patched, why);
+  if (!replaced) {
+    if (!why.empty()) REXLOG_WARN("[mirrorsedge] {}: {}, left as it is", name, why);
+    return false;
+  }
+  // Its entry in the ini table: "..\TdGame\Localization\Coalesced.<ext>", NUL, SHA-1 (the table at 0x83160000).
+  const std::string entry = "..\\TdGame\\Localization\\" + name;
+  uint8_t* const table = rex::system::kernel_state()->memory()->TranslateVirtual(0x83160000);
+  uint8_t* hash = nullptr;
+  for (size_t o = 0; o + entry.size() + 21 <= 0x400 && !hash; ++o)
+    if (std::memcmp(table + o, entry.c_str(), entry.size() + 1) == 0) hash = table + o + entry.size() + 1;
+  if (!hash) {
+    REXLOG_WARN("[mirrorsedge] {}: no {} in the ini table, left as it is", name, entry);
+    return false;
+  }
+  sha1::SHA1 sha;
+  sha.processBytes(patched.data(), patched.size());
+  sha.finalize(hash);
+  bytes.swap(patched);
+  REXLOG_INFO("[mirrorsedge] {}: Xbox 360 -> Nintendo Switch in {} places (its SHA-1 in the ini table updated)", name,
+              replaced);
+  return true;
+}
+
+}  // namespace
+
+void MirrorsEdgeInstallSwitchText() {
+  if (!REXCVAR_GET(mirrorsedge_switch_text)) return;
+  rex::filesystem::SetContentPatcher({WantsLocalization, PatchLocalization});
+}
+
+// mirrorsedge-nx (2026-11-30, the owner: "replace controller glyphs"): the button prompts' font
+// (UI_Fonts_Xbox.UI_Fonts_XboxButtons, in Startup_int.xxx) draws its characters from two 256x256 DXT5 pages, one for
+// 480p and one for 720p and 1080p. The native renderer hands each such page here as it prepares it
+// (masseffect_native_draws.cpp, after the byte order change); the font's pages are known by the XXH3 of their
+// content, and get Xelu's Switch glyphs in the same cells (mirrorsedge_switch_buttons.inc, tools/me_switch_buttons.py).
+REXCVAR_DEFINE_BOOL(mirrorsedge_switch_buttons, true, "Mirror's Edge",
+                    "Button prompts show the Switch's buttons instead of the Xbox's");
+
+namespace {
+#include "mirrorsedge_switch_buttons.inc"
+constexpr uint64_t kXboxButtonsLarge = 0x3438966445e8b2d0ull;  // UI_Fonts_XboxButtons' 720p/1080p page
+constexpr uint64_t kXboxButtonsSmall = 0xf5aaebd1a2061a7full;  // and its 480p page
+}  // namespace
+
+// The Controls screen's picture (TdUIResources_Xbox.360Pad, 1024x1024 DXT5: the Xbox 360 pad and the lines to the
+// labels) -> switch_pad.dds beside the NRO, made by tools/me_switch_pad.py from a photo of a Switch (not in the
+// repository: the photo is Nintendo's). No file: the Xbox picture stays.
+REXCVAR_DEFINE_BOOL(mirrorsedge_switch_pad, true, "Mirror's Edge",
+                    "The Controls screen shows switch_pad.dds (beside the NRO) instead of the Xbox 360 pad");
+
+namespace {
+constexpr size_t kPadBytes = 1024 * 1024;
+constexpr size_t kPadRow = 70 * 256 * 16;                 // block row 70 (4 KB): a cheap test before the whole MB
+constexpr uint64_t kXboxPadRow = 0x8ca7ced8f91eb3d3ull;
+constexpr uint64_t kXboxPad = 0x66d4d38df387ff25ull;
+
+bool SwitchPad(uint8_t* page) {
+  if (!REXCVAR_GET(mirrorsedge_switch_pad) || XXH3_64bits(page + kPadRow, 4096) != kXboxPadRow ||
+      XXH3_64bits(page, kPadBytes) != kXboxPad)
+    return false;
+  static std::vector<uint8_t> pad;  // the render thread only; read once
+  static bool read = false;
+  if (!read) {
+    read = true;
+    const std::string path = (rex::filesystem::GetExecutableFolder() / "switch_pad.dds").string();
+    std::vector<uint8_t> dds(128 + kPadBytes);
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    const bool whole = f && std::fread(dds.data(), 1, dds.size(), f) == dds.size();
+    if (f) std::fclose(f);
+    uint32_t h = 0, w = 0;
+    std::memcpy(&h, dds.data() + 12, 4);
+    std::memcpy(&w, dds.data() + 16, 4);
+    if (whole && std::memcmp(dds.data(), "DDS ", 4) == 0 && std::memcmp(dds.data() + 84, "DXT5", 4) == 0 &&
+        w == 1024 && h == 1024)
+      pad.assign(dds.begin() + 128, dds.end());
+    REXLOG_INFO("[mirrorsedge] {}: {}", path,
+                !f ? "not there, the Controls screen keeps the Xbox 360 pad"
+                   : pad.empty() ? "not a 1024x1024 DXT5 DDS without mips, not used"
+                                 : "the Controls screen's picture");
+  }
+  if (pad.empty()) return false;
+  std::memcpy(page, pad.data(), kPadBytes);
+  return true;
+}
+}  // namespace
+
+bool MirrorsEdgeSwitchTextures(uint8_t* page, size_t bytes) {
+  if (bytes == kPadBytes) return SwitchPad(page);
+  if (bytes != 256 * 256 || !REXCVAR_GET(mirrorsedge_switch_buttons)) return false;
+  const uint64_t hash = XXH3_64bits(page, bytes);
+  const bool large = hash == kXboxButtonsLarge;
+  if (!large && hash != kXboxButtonsSmall) return false;
+  std::memset(page, 0, bytes);  // all-zero DXT5 blocks: transparent
+  if (large)
+    std::memcpy(page, kSwitchButtonsLarge, sizeof(kSwitchButtonsLarge));
+  else
+    std::memcpy(page, kSwitchButtonsSmall, sizeof(kSwitchButtonsSmall));
+  // The pages have the face buttons by position (the Switch's B where the Xbox has A). By letter
+  // (input_xbox_layout false): the A and B cells change places, and the X and Y ones. Row 0 of the page, 64 blocks
+  // of 16 bytes a row; a cell is 32 texels on the large page and 16 on the small one. A change of the option shows
+  // when the page is prepared again (next start).
+  const bool by_letter = rex::cvar::GetFlagByName("input_xbox_layout") == "false";
+  if (by_letter) {
+    const size_t cell = large ? 8 : 4;  // blocks
+    for (size_t row = 0; row < cell; ++row)
+      for (size_t first : {size_t(0), size_t(2)}) {
+        uint8_t* a = page + (row * 64 + first * cell) * 16;
+        std::swap_ranges(a, a + cell * 16, a + cell * 16);
+      }
+  }
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 8)
+    REXLOG_INFO("[mirrorsedge] button font page ({}) -> Switch buttons ({})", large ? "720p/1080p" : "480p",
+                by_letter ? "by letter" : "by position");
+  return true;
 }

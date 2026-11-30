@@ -35,6 +35,7 @@
 #include "katamari_builtin_config.h"  // generated from app/katamari_switch_defaults.toml and katamari_switch.toml (CMake)
 #endif
 void MirrorsEdgePatchCoalescedHash();  // src/me/mirrorsedge_native_hooks.cpp
+void MirrorsEdgeInstallSwitchText();   // the same file
 namespace katamari::stage_diag {
 void Start();  // src/cpu/katamari_stage_diag.cpp
 }
@@ -259,7 +260,10 @@ public:
     void StartRenutRenderer() {}
 #endif
 
-    void OnPostLaunchModule(rex::system::XThread*) override { MirrorsEdgePatchCoalescedHash(); }
+    void OnPostLaunchModule(rex::system::XThread*) override {
+      MirrorsEdgePatchCoalescedHash();
+      MirrorsEdgeInstallSwitchText();
+    }
 
     void OnPostSetup() override {
         REXLOG_INFO("[build] {}", RexAppBuildStamp());  // port 193 (TFU-nx's): ties this log to its build

@@ -136,6 +136,10 @@ REXCVAR_DEFINE_BOOL(masseffect_native_sort_updates_texture, true, "Mass Effect",
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 #include "masseffect_crc_fingerprint.h"
+
+// mirrorsedge_native_hooks.cpp: the button font's pages and the Controls screen's pad to the Switch's (true if
+// `page`, a DXT5 base level, was one of them).
+bool MirrorsEdgeSwitchTextures(uint8_t* page, size_t bytes);
 #include "banjo_pmull_fingerprint.h"
 
 // Only for RexSwitchSetCurrentThreadPriorityOk (texture bind thread). That header deliberately does not
@@ -11403,6 +11407,11 @@ class DrawsVulkanImpl final : public DrawsVulkan {
     } else {
       OrderOfAlways(data, tf.unit_order, order);
     }
+    // mirrorsedge-nx: the button font's pages (256x256) and the Controls screen's pad (1024x1024) get the
+    // Switch's (MirrorsEdgeSwitchTextures). Their base level (first in `data`); the UI draws them 1:1.
+    if (format == 20 && layers == 1 && !background && texture.image.width == texture.image.height &&
+        (texture.image.width == 256 || texture.image.width == 1024))
+      MirrorsEdgeSwitchTextures(data.data(), bytes_layer_level[0]);
     // banjo-nx: k_CTX1 -> R8G8, exact (DecodeCtx1Block). The levels were read as blocks; they leave as texels.
     if (format == 60) ExpandCtx1(texture, data, bytes_layer_level, layers * (background ? background : 1));
     /*

@@ -55,3 +55,6 @@ pgo-inplace.*/
 app/icon/mirrorsedge_icon.jpg
 app/icon/app.ico
 tools/switch/icon/katamari_icon.jpg
+# The launcher's build folders (launcher/Makefile)
+launcher/build/
+launcher/build-linux/

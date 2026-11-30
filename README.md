@@ -6,7 +6,9 @@ translated to ARM64 ahead of time with rexglue, and its GPU commands go to a Vul
 It's built on renut_nx_ultimate_base (katamari-nx with reNut's renderer). The Mirror's Edge code lives in `app/src/me`,
 and `docs/mirrorsedge-notes.md` logs every fix and measurement.
 
-This repository holds no game files and nothing made from them: no generated code, no NRO, no shader library, no icon.
+This repository holds no game files and nothing made from them: no generated code, no game NRO, no shader library, no
+icon. The one exception is the launcher's background, a screenshot of the port running (`launcher/romfs/background.jpg`).
+The releases hold only the launcher (`mirrorsedge-launcher.nro`), which carries no game files either.
 You need your own copy of the game to build or run it.
 
 ## Running it
@@ -16,7 +18,8 @@ You need a Switch running Atmosphere and the Xbox 360 game's files (an extracted
 1. Extract the SD package to the root of the SD card. It holds `switch/mirrorsedge-nx/` with the NRO, `mirrorsedge.toml`
    and the shader library (`banjo_shaders.mesp` and its `.idx`).
 2. Copy the game's files into `switch/mirrorsedge-nx/game_root/`, so `game_root/default.xex` and `game_root/TdGame/`
-   exist.
+   exist. Or let the launcher do it from your disc image or extracted disc, and start the game from it: get
+   `mirrorsedge-launcher.nro` from the releases and see `launcher/README.md`.
 3. Start `mirrorsedge-nx.nro` with full RAM: open the homebrew menu through a game (hold R) or use a forwarder. The
    album applet doesn't have enough memory.
 

@@ -1,7 +1,11 @@
 # mirrorsedge-nx
 
-Mirror's Edge (Xbox 360, 2008) recompiled to run natively on a Nintendo Switch as homebrew. The game's PowerPC code is
-translated to ARM64 ahead of time with rexglue, and its GPU commands go to a Vulkan renderer on Mesa's NVK driver.
+Mirror's Edge (Xbox 360, 2008) recompiled to run natively on a Nintendo Switch as homebrew.
+
+I recommend 1683/998/2333 for maximum smoothness (YES OC RAM IT'S IMPORTANT)
+
+<img width="1280" height="720" alt="2026113015522400-A6B5C464EA1419F6369E48D9CFA23E77" src="https://github.com/user-attachments/assets/14e8a8f5-88b9-46f3-bafe-d477eef936a4" />
+
 
 It's built on renut_nx_ultimate_base (katamari-nx with reNut's renderer). The Mirror's Edge code lives in `app/src/me`,
 and `docs/mirrorsedge-notes.md` logs every fix and measurement.

@@ -46,7 +46,9 @@ The same release carries the game's NRO and `manifest.txt` (`version <build>`, t
 menu opens, the launcher reads the manifest of the latest release, and Check for game updates becomes Update game when
 its build is not the one in `switch/mirrorsedge-nx/game_build.txt`. Each file is downloaded next to its old one
 (`.new`), checked for size (and an NRO for being one), and only when all are in do they replace the old ones. The game
-NRO runs only on your own game files.
+NRO runs only on your own game files. `mirrorsedge.toml` is merged, not replaced: the release's settings come in, but your
+menu choices (language, resolution, buttons, `input_*`, `menu_*`), your Coalesced.ini checksum and keys the release
+doesn't set stay as you had them.
 
 ## Build
 

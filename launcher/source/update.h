@@ -15,6 +15,11 @@
 #define LAUNCHER_VERSION "0.0.0"
 #endif
 
+// The release's mirrorsedge.toml merged into the player's: the release's lines and values, except the player's choices,
+// which stay (the game menu's keys, input_* and menu_*, the Coalesced.ini checksum, every [section]: the button maps), and
+// the player's keys the release does not set, which are kept after its own.
+std::string MergeSettings(const std::string& mine, const std::string& release);
+
 // a > b, for dotted numbers ("1.2.10" > "1.2.9").
 bool NewerVersion(const std::string& a, const std::string& b);
 

@@ -111,7 +111,86 @@ uint64_t FileSize(const std::string& path) {
   return ec ? UINT64_MAX : uint64_t(n);
 }
 
+std::string ReadAll(const std::string& path) {
+  std::string s;
+  if (FILE* f = std::fopen(path.c_str(), "rb")) {
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) s.append(buf, n);
+    std::fclose(f);
+  }
+  return s;
+}
+
+// "key = value" -> key (empty for comments, blank lines and sections).
+std::string KeyOf(const std::string& line) {
+  const size_t a = line.find_first_not_of(" \t");
+  if (a == std::string::npos || line[a] == '#' || line[a] == '[') return "";
+  const size_t eq = line.find('=', a);
+  if (eq == std::string::npos) return "";
+  size_t b = eq;
+  while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t')) --b;
+  return line.substr(a, b - a);
+}
+
+bool PlayersKey(const std::string& k) {
+  static const char* const kMenu[] = {"language", "frame_cap", "banjo_renut_render_height_handheld",
+                                      "banjo_renut_render_height_docked", "banjo_renut_dynamic_resolution_handheld",
+                                      "banjo_renut_dynamic_resolution_docked", "banjo_renut_smaa", "msaa_level",
+                                      "four_core_mode", "mirrorsedge_coalesced_sha1"};
+  if (k.rfind("input_", 0) == 0 || k.rfind("menu_", 0) == 0) return true;
+  for (const char* m : kMenu)
+    if (k == m) return true;
+  return false;
+}
+
+// The top-level lines and the [section] part (from the first section header on).
+std::pair<std::vector<std::string>, std::string> Split(const std::string& text) {
+  std::vector<std::string> top;
+  std::string sections;
+  std::stringstream in(text);
+  bool in_sections = false;
+  for (std::string line; std::getline(in, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t a = line.find_first_not_of(" \t");
+    if (!in_sections && a != std::string::npos && line[a] == '[') in_sections = true;
+    if (in_sections) sections += line + "\n";
+    else top.push_back(line);
+  }
+  return {top, sections};
+}
+
 }  // namespace
+
+std::string MergeSettings(const std::string& mine, const std::string& release) {
+  const auto [my_top, my_sections] = Split(mine);
+  const auto [new_top, new_sections] = Split(release);
+  std::vector<std::pair<std::string, std::string>> my_keys;  // in the player's order
+  for (const std::string& l : my_top)
+    if (const std::string k = KeyOf(l); !k.empty()) my_keys.emplace_back(k, l);
+  auto my_line = [&](const std::string& k) -> const std::string* {
+    for (const auto& [key, line] : my_keys)
+      if (key == k) return &line;
+    return nullptr;
+  };
+  std::string out;
+  std::vector<std::string> set;
+  for (const std::string& l : new_top) {
+    const std::string k = KeyOf(l);
+    if (!k.empty()) set.push_back(k);
+    const std::string* m = k.empty() || !PlayersKey(k) ? nullptr : my_line(k);
+    out += (m ? *m : l) + "\n";
+  }
+  bool header = false;
+  for (const auto& [key, line] : my_keys) {
+    if (std::find(set.begin(), set.end(), key) != set.end()) continue;
+    if (!header) out += "\n# Yours, kept by the launcher's update:\n";
+    header = true;
+    out += line + "\n";
+  }
+  const std::string& sections = my_sections.empty() ? new_sections : my_sections;
+  if (!sections.empty()) out += "\n" + sections;
+  return out;
+}
 
 bool Update::OnProgress(void* self, long long total, long long now) {
   Update* u = static_cast<Update*>(self);
@@ -357,6 +436,12 @@ void Update::RunGameDownload() {
     const std::string to = dir_ + path, part = to + ".new", old = to + ".old";
     std::remove(old.c_str());
     const bool had = FileSize(to) != UINT64_MAX;
+    if (had && path == "mirrorsedge.toml") {  // the player's choices stay (MergeSettings)
+      const std::string merged = MergeSettings(ReadAll(to), ReadAll(part));
+      FILE* f = std::fopen(part.c_str(), "wb");
+      const bool wrote = f && std::fwrite(merged.data(), 1, merged.size(), f) == merged.size();
+      if (!f || std::fclose(f) != 0 || !wrote) return Fail("can't write " + part);
+    }
     if (had && std::rename(to.c_str(), old.c_str()) != 0) return Fail("can't move " + to);
     if (std::rename(part.c_str(), to.c_str()) != 0) {
       if (had) std::rename(old.c_str(), to.c_str());

@@ -34,6 +34,10 @@ Autoplay (on the main menu, A switches it on and off) starts the game by itself 
 check out: the launcher shows only a short start screen; press B on it to get the menu. The choice is kept in
 `switch/mirrorsedge-launcher/launcher.ini` (`autoplay = true`).
 
+Language (on the main menu, A goes to the next one) sets the game's language: System (the console's), English,
+French, German, Italian, Spanish or Russian, the languages on the disc. It is the `language` key of the game's
+`mirrorsedge.toml`, read when the game starts.
+
 The launcher looks for a newer version of itself when its menu opens, on the GitHub release this repository marks
 latest (tag `launcher-v<version>`, asset `mirrorsedge-launcher.nro`). The menu then offers Update to <version>: it
 downloads the NRO next to itself (`.new`), checks that it is an NRO, puts it in place of the running one and starts it.

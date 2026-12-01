@@ -4,7 +4,7 @@
 # (`make linux APP_VERSION=0.0.1` makes a build that finds an update).
 .SUFFIXES:
 
-APP_VERSION ?= 1.2.2
+APP_VERSION ?= 1.3.0
 
 ifeq ($(MAKECMDGOALS),linux)
 linux:

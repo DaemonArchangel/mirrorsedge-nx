@@ -262,6 +262,7 @@ struct App {
   std::string note;  // a line under the main menu
   std::string settings;    // launcher.ini
   bool autoplay = false;   // its autoplay
+  std::string language;    // the game's (mirrorsedge.toml's language key; empty = System)
   uint32_t work_start = 0;  // the install's, the update's or the start screen's start
   Update update;
   Update game{Update::kGame};  // the game's build, from the latest release
@@ -323,16 +324,71 @@ std::string GameLabel(const App& a) {
   }
 }
 
+// The game's languages (the disc has these Coalesced.<lang>), as the language key writes them.
+const char* const kLanguages[] = {"System", "English", "French", "German", "Italian", "Spanish", "Russian"};
+
+std::string LanguageLabel(const App& a) {
+  std::string name = a.language.empty() ? "System" : a.language;
+  for (char& c : name) c = char(std::toupper((unsigned char)c));
+  return "LANGUAGE: " + name;
+}
+
 std::vector<Item> MainItems(const App& a) {
   return {{"PLAY", a.installed.ready() && a.full_ram},
           {GameLabel(a), a.game.state() != Update::kChecking},
           {"SET UP GAME FILES"},
           {"AUTOPLAY"},
+          {LanguageLabel(a)},
           {UpdateLabel(a), a.update.state() != Update::kChecking},
           {"EXIT"}};
 }
-enum MainRow { kRowPlay, kRowGame, kRowSetUp, kRowAutoplay, kRowUpdate, kRowExit };
-constexpr float kMainTop = 220, kMainRow = 52;
+enum MainRow { kRowPlay, kRowGame, kRowSetUp, kRowAutoplay, kRowLanguage, kRowUpdate, kRowExit };
+constexpr float kMainTop = 210, kMainRow = 46;
+
+// mirrorsedge.toml's language = "..." (empty when it is not set).
+std::string ReadLanguage(const std::string& toml) {
+  FILE* f = std::fopen(toml.c_str(), "rb");
+  if (!f) return "";
+  std::string value;
+  for (char line[512]; std::fgets(line, sizeof(line), f);) {
+    if (line[0] == '[') break;  // past the top-level keys
+    char v[64] = {};
+    if (std::sscanf(line, " language = \"%63[^\"]\"", v) == 1) value = v;
+  }
+  std::fclose(f);
+  return value == "System" ? "" : value;
+}
+
+// Sets language = "<value>" in mirrorsedge.toml: the line replaced, or added before the first [section].
+bool WriteLanguage(const std::string& toml, const std::string& value) {
+  std::string text, out;
+  if (FILE* f = std::fopen(toml.c_str(), "rb")) {
+    char buf[4096];
+    for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+    std::fclose(f);
+  }
+  const std::string line = "language = \"" + (value.empty() ? std::string("System") : value) + "\"";
+  bool done = false;
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t end = text.find('\n', at);
+    if (end == std::string::npos) end = text.size();
+    std::string l = text.substr(at, end - at);
+    const size_t a = l.find_first_not_of(" \t");
+    if (!done && a != std::string::npos && l[a] == '[') out += line + "\n", done = true;
+    char v[64];
+    if (!done && std::sscanf(l.c_str(), " language = \"%63[^\"]\"", v) == 1) l = line, done = true;
+    out += l + (end < text.size() ? "\n" : "");
+    at = end + 1;
+  }
+  if (!done) out += (out.empty() || out.back() == '\n' ? "" : "\n") + line + "\n";
+  const std::string part = toml + ".new";
+  FILE* f = std::fopen(part.c_str(), "wb");
+  const bool wrote = f && std::fwrite(out.data(), 1, out.size(), f) == out.size();
+  if (!f || std::fclose(f) != 0 || !wrote) return false;
+  std::remove(toml.c_str());
+  return std::rename(part.c_str(), toml.c_str()) == 0;
+}
 
 // launcher.ini beside the launcher: autoplay = true starts the game by itself when its files are ready.
 bool ReadAutoplay(const std::string& path) {
@@ -626,6 +682,17 @@ void Act(App& a, Action act) {
           a.note = "Can't write " + a.settings;
         }
       }
+      if (a.row == kRowLanguage) {  // the next language; the game reads it at its next start
+        size_t i = 0;
+        const std::string now = a.language.empty() ? "System" : a.language;
+        while (i < std::size(kLanguages) && now != kLanguages[i]) ++i;
+        const std::string next = kLanguages[(i + 1) % std::size(kLanguages)];
+        a.note.clear();
+        if (WriteLanguage(a.paths.game_dir + "mirrorsedge.toml", next == "System" ? "" : next))
+          a.language = next == "System" ? "" : next;
+        else
+          a.note = "Can't write " + a.paths.game_dir + "mirrorsedge.toml";
+      }
       if (a.row == kRowUpdate || a.row == kRowGame) {
         Update& u = a.row == kRowGame ? a.game : a.update;
         a.note.clear();
@@ -778,6 +845,7 @@ int main(int argc, char** argv) {
   a.self = !self.empty() ? self : a.paths.sd + "switch/mirrorsedge-launcher/mirrorsedge-launcher.nro";
   a.settings = a.paths.sd + "switch/mirrorsedge-launcher/launcher.ini";
   a.autoplay = ReadAutoplay(a.settings);
+  a.language = ReadLanguage(a.paths.game_dir + "mirrorsedge.toml");
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0 || TTF_Init() != 0) {
     std::fprintf(stderr, "SDL: %s\n", SDL_GetError());

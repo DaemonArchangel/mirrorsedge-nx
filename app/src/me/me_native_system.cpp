@@ -475,7 +475,7 @@ REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_big_units, 1000, "Mirror's Edge",
                      "big walls) are never culled by occlusion (0 = no limit)")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_small_units, 48, "Mirror's Edge",
+REXCVAR_DEFINE_INT32(mirrorsedge_occlusion_small_units, 0, "Mirror's Edge",
                      "mirrorsedge_occlusion_real: primitives whose largest half-extent is at most this many units "
                      "(lamp glows, flare sources, sprites) are never culled by occlusion (0 = none)")
     .range(0, 2000)

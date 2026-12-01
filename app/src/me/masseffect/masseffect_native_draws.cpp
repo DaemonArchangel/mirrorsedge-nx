@@ -1619,7 +1619,9 @@ constexpr uint32_t kRegFetch = 0x4800;
 constexpr uint32_t kRegBooleans = 0x4900;
 constexpr uint32_t kRegistersConstants = 0x400;  // 256 constants x 4
 
-constexpr uint32_t kCapacityHeap[4] = {4096, 16, 64, 512};  // 2D, 3D, cube, samplers
+// 2D was 4096 (owner 2026-11-30: "after playing a level for a while textures stop loading and everything gradually
+// gets pitch black"): ~2048 live textures filled it and ReserveSlot then gave slot 0 (black) to every new one.
+constexpr uint32_t kCapacityHeap[4] = {16384, 16, 64, 512};  // 2D, 3D, cube, samplers
 // Work slots. The ones actually used are chosen by masseffect_native_slots_work; this is the room reserved
 // for them, and it has to match the array in masseffect_native_targets.cpp.
 constexpr size_t kSlotsOfWork = 3;

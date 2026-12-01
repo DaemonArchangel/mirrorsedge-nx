@@ -1070,5 +1070,9 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       Memory, for a later preload: on the console the NRO runs on hbloader's heap (about 3.1 GB, not
       __nx_heap_size's 1 GB), and NVK takes GPU memory from the same heap (memalign + nvMapCreate); peaks in play
       ~800 MB GPU + 506 MB guest + ~110 MB code. A chapter's packages and .tfc are 200-480 MB.
+    - Pitch black after a while in a level (owner, build 193): the 2D descriptor heap (kCapacityHeap, 4096) filled at
+      ~2048 live textures and ReserveSlot gave slot 0 (black) to every new texture. Now 16384 (heap194.nro).
+    - Lens flares and glows through walls (owner, build 194): mirrorsedge_occlusion_small_units (48) exempted them from
+      occlusion; with the distance margin they can be culled again, so the default is 0 (block_occ195).
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

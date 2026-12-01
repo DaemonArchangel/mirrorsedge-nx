@@ -6,6 +6,8 @@ I recommend 1683/998/2333 for maximum smoothness (YES OC RAM IT'S IMPORTANT)
 
 MOVING TO SYSTEM NAND IS **HIGHLY RECOMMENDED**
 
+PAL region
+
 <img width="1280" height="720" alt="2026113015522400-A6B5C464EA1419F6369E48D9CFA23E77" src="https://github.com/user-attachments/assets/14e8a8f5-88b9-46f3-bafe-d477eef936a4" />
 
 

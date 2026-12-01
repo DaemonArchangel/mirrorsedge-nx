@@ -33,7 +33,7 @@ The first start takes longer while the game indexes its files and fills the pipe
 The game's text says Nintendo Switch where it said Xbox 360, and its button prompts show the Switch's buttons (Xelu's
 CC0 glyphs). Both are applied as the game runs; the game files are not changed. The Controls screen shows a Switch
 instead of the Xbox 360 pad when `switch_pad.dds` is next to the NRO: `tools/me_switch_pad.py` makes it from a photo
-of a Switch, and none ships here.
+of a Switch, and the releases carry one.
 
 ## Performance
 

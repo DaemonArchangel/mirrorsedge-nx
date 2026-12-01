@@ -337,13 +337,14 @@ std::vector<Item> MainItems(const App& a) {
   return {{"PLAY", a.installed.ready() && a.full_ram},
           {GameLabel(a), a.game.state() != Update::kChecking},
           {"SET UP GAME FILES"},
+          {a.installed.on_nand ? "MOVE TO SD CARD" : "MOVE TO SYSTEM MEMORY", a.installed.ready()},
           {"AUTOPLAY"},
           {LanguageLabel(a)},
           {UpdateLabel(a), a.update.state() != Update::kChecking},
           {"EXIT"}};
 }
-enum MainRow { kRowPlay, kRowGame, kRowSetUp, kRowAutoplay, kRowLanguage, kRowUpdate, kRowExit };
-constexpr float kMainTop = 210, kMainRow = 46;
+enum MainRow { kRowPlay, kRowGame, kRowSetUp, kRowMove, kRowAutoplay, kRowLanguage, kRowUpdate, kRowExit };
+constexpr float kMainTop = 186, kMainRow = 44;
 
 // mirrorsedge.toml's language = "..." (empty when it is not set).
 std::string ReadLanguage(const std::string& toml) {
@@ -443,7 +444,7 @@ void Rescan(App& a) {
 }
 
 std::string InstalledLine(const App& a) {
-  if (a.installed.ready()) return "Game files: ready";
+  if (a.installed.ready()) return a.installed.on_nand ? "Game files: ready, in system memory" : "Game files: ready";
   if (a.installed.xex == XexCheck::kMissing) return "Game files: not set up yet";
   if (!a.installed.has_tdgame && a.installed.xex == XexCheck::kGood) return "Game files: game_root has no TdGame folder";
   return std::string("Game files: ") + XexCheckText(a.installed.xex);
@@ -482,6 +483,16 @@ std::string UpdateLine(const App& a) {
   }
 }
 
+std::string MoveLine(const App& a) {
+  const std::string& dir = a.installed.on_nand ? a.paths.game_dir : a.paths.nand_dir;
+  uint64_t free = FreeBytes(dir);
+  if (free == UINT64_MAX) free = FreeBytes(dir.substr(0, dir.find('/') + 1));  // no folder there yet: the drive's
+  const std::string room = free == UINT64_MAX ? "" : " " + Size(free) + " is free there.";
+  return a.installed.on_nand
+             ? "Moves the game files back to the SD card." + room
+             : "Moves the game files into system memory (about 6 GB; 2 GB stays free for the system)." + room;
+}
+
 void DrawMain(App& a) {
   Header("MIRROR'S EDGE");
   const auto items = MainItems(a);
@@ -499,6 +510,7 @@ void DrawMain(App& a) {
   else if (const std::string note = a.row == kRowAutoplay && a.note.empty() ? kAutoplayHelp
                                     : a.row == kRowUpdate                  ? UpdateLine(a)
                                     : a.row == kRowGame                    ? GameLine(a)
+                                    : a.row == kRowMove && a.note.empty()  ? MoveLine(a)
                                                                            : a.note;
            !note.empty())
     Draw(note, 80, ty, 18, false, kGrey, 0, 480);
@@ -599,7 +611,7 @@ void DrawProgress(App& a, const char* title, uint64_t done, uint64_t total, std:
 }
 
 void DrawWorking(App& a) {
-  DrawProgress(a, "SETTING UP", a.install.done_bytes(), a.install.total_bytes(), a.install.current());
+  DrawProgress(a, a.install.moving() ? "MOVING" : "SETTING UP", a.install.done_bytes(), a.install.total_bytes(), a.install.current());
 }
 
 void DrawUpdating(App& a) {
@@ -610,7 +622,7 @@ void DrawUpdating(App& a) {
 
 void DrawResult(App& a) {
   const bool ok = a.install.ok();
-  Header(ok ? "READY TO RUN" : "SETUP STOPPED");
+  Header(ok ? "READY TO RUN" : a.install.moving() ? "MOVE STOPPED" : "SETUP STOPPED");
   Draw(a.install.message(), 80, 200, 20, false, ok ? kInk : kRed, 0, 480);
   Menu(a, {{"PLAY", ok && a.full_ram}, {"BACK TO MENU"}}, 330);
   Footer({{"A", "Select"}});
@@ -673,6 +685,12 @@ void Act(App& a, Action act) {
         int first = 0;
         while (first < int(a.sources.size()) && !a.sources[size_t(first)].usable()) ++first;
         go(Screen::kSources, first);
+      }
+      if (a.row == kRowMove) {
+        a.note.clear();
+        a.install.StartMove(a.paths, !a.installed.on_nand);
+        a.work_start = SDL_GetTicks();
+        go(Screen::kWorking, 0);
       }
       if (a.row == kRowAutoplay) {
         a.autoplay = !a.autoplay;
@@ -783,6 +801,7 @@ int Finish(const std::string& next) {
     envSetNextLoad(next.c_str(), args.c_str());
   }
   socketExit();
+  fsdevUnmountDevice("nand");
 #else
   if (!next.empty()) std::printf("next: %s\n", next.c_str());
 #endif
@@ -832,6 +851,9 @@ int main(int argc, char** argv) {
   romfsInit();
   g_romfs = "romfs:/";
   socketInitializeDefault();
+  // System memory's user partition as nand: (the game reads its game_root from there when it is there).
+  if (FsFileSystem bis; R_SUCCEEDED(fsOpenBisFileSystem(&bis, FsBisPartitionId_User, "")))
+    fsdevMountDevice("nand", bis);
   if (argc > 0 && argv[0] && std::strncmp(argv[0], "sdmc:/", 6) == 0) self = argv[0];  // hbloader: this NRO's path
   const AppletType at = appletGetAppletType();
   // The album applet's homebrew has too little memory for the game, and only hbloader can start another NRO.

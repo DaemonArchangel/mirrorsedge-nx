@@ -1074,5 +1074,14 @@ ported from renut_nx_ultimate_base (Beautiful Katamari's game layer as checked i
       ~2048 live textures and ReserveSlot gave slot 0 (black) to every new texture. Now 16384 (heap194.nro).
     - Lens flares and glows through walls (owner, build 194): mirrorsedge_occlusion_small_units (48) exempted them from
       occlusion; with the distance margin they can be culled again, so the default is 0 (block_occ195).
+    - Disc Read Error after a game update (owner's friend: a cut Coalesced.ini with a toml lacking its checksum): the
+      Coalesced.ini SHA-1 in the game's table (0x8316002C) now comes from the ini on the card itself
+      (MirrorsEdgePatchCoalescedHash); mirrorsedge_coalesced_sha1 only when the file can't be read.
+    - Game files in system memory (owner: "allow moving game files to NAND (check for space)"): the launcher's Move to
+      system memory copies game_root to nand:/mirrorsedge-nx/game_root (BIS User mounted as nand:, 2 GB kept free)
+      and the game mounts it too and prefers it (renut_app.h). First console run closed at start: Runtime::SetupVfs
+      ran std::filesystem::absolute on it, and libstdc++ sees no root in "nand:/...", so it put the current folder in
+      front and exists() threw; device paths are now taken as they are (nand197.nro). The launcher's first copy failed
+      the same way: fs::relative (canonical) on sdmc:/ paths gave empty names, now a prefix cut.
 4. The base's PC build is Windows-only (windows.h outside `_WIN32` guards in path_config_store.h, the profilers,
    mnk_controls, renderdoc, overlay_ui, render_thread, pipeline): no PC verify run on this host yet.

@@ -317,6 +317,12 @@ bool Runtime::SetupVfs() {
 #endif
 
   auto abs_game_root = std::filesystem::absolute(game_data_root_);
+#if defined(__SWITCH__)
+  // mirrorsedge-nx (2026-11-30): a newlib device path (nand:/mirrorsedge-nx/game_root, the launcher's move to system
+  // memory) is absolute already, but libstdc++ sees no root in it: absolute() put the current folder in front, and
+  // exists() threw (the game closed at start).
+  if (game_data_root_.string().find(":/") != std::string::npos) abs_game_root = game_data_root_;
+#endif
   if (!std::filesystem::exists(abs_game_root)) {
     REXSYS_ERROR("Runtime::SetupVfs: game_data_root does not exist: {}", abs_game_root.string());
     return false;

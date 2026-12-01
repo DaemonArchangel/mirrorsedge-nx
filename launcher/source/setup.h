@@ -22,6 +22,8 @@ struct Paths {
   std::string game_dir;   // <sd>switch/mirrorsedge-nx/
   std::string game_root;  // <game_dir>game_root
   std::string game_nro;   // <game_dir>mirrorsedge-nx.nro
+  std::string nand_dir;   // the game's folder in system memory: nand:/mirrorsedge-nx/ (the user partition)
+  std::string nand_root;  // <nand_dir>game_root: the game uses it before the SD card's when it is there
 };
 Paths MakePaths(const std::string& sd);
 
@@ -29,6 +31,7 @@ Paths MakePaths(const std::string& sd);
 struct Installed {
   XexCheck xex = XexCheck::kMissing;
   bool has_tdgame = false;
+  bool on_nand = false;  // in system memory (nand_root)
   bool ready() const { return xex == XexCheck::kGood && has_tdgame; }
 };
 Installed CheckInstalled(const Paths& p);
@@ -60,6 +63,10 @@ class Install {
  public:
   ~Install();
   void Start(const Paths& p, const Source& s);
+  // Copies game_root from the SD card into system memory (to_nand) or back (game_root.partial there, game_root once
+  // every file is in and checked), then deletes the old copy. System memory keeps 2 GB free for the system.
+  void StartMove(const Paths& p, bool to_nand);
+  bool moving() const { return move_; }
   void Cancel() { cancel_ = true; }
   bool running() const { return !finished_; }
   bool ok() const { return ok_; }
@@ -72,10 +79,11 @@ class Install {
   void Run(Paths p, Source s);
   bool FromImage(const Paths& p, const Source& s, std::string* msg);
   bool FromFolder(const Paths& p, const Source& s, std::string* msg);
+  bool Move(const Paths& p, bool to_nand, std::string* msg);
   void SetCurrent(const std::string& name);
 
   std::thread thread_;
-  std::atomic<bool> cancel_{false}, finished_{true}, ok_{false};
+  std::atomic<bool> cancel_{false}, finished_{true}, ok_{false}, move_{false};
   std::atomic<uint64_t> done_bytes_{0}, total_bytes_{0};
   mutable std::mutex mutex_;
   std::string current_, message_;

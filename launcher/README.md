@@ -38,6 +38,12 @@ Language (on the main menu, A goes to the next one) sets the game's language: Sy
 French, German, Italian, Spanish or Russian, the languages on the disc. It is the `language` key of the game's
 `mirrorsedge.toml`, read when the game starts.
 
+Move to system memory copies `game_root` into the console's system memory (the user partition, as
+`nand:/mirrorsedge-nx/game_root`) and then deletes it from the SD card; the game uses that copy whenever it is there.
+It needs the game's size (about 6 GB) free there plus 2 GB left for the system, and says how much is free when there
+isn't enough. Files are copied into `game_root.partial` and checked for size, and only then renamed, so a stopped
+move leaves the SD card's copy in use and picks up where it stopped the next time. Move to SD card does the reverse.
+
 The launcher looks for a newer version of itself when its menu opens, on the GitHub release this repository marks
 latest (tag `launcher-v<version>`, asset `mirrorsedge-launcher.nro`). The menu then offers Update to <version>: it
 downloads the NRO next to itself (`.new`), checks that it is an NRO, puts it in place of the running one and starts it.

@@ -225,6 +225,12 @@ bool Exists(const std::string& p) {
   std::error_code ec;
   return fs::exists(p, ec);
 }
+// The file's size, or UINT64_MAX when it isn't there.
+uint64_t FileBytes(const std::string& p) {
+  std::error_code ec;
+  const uint64_t n = fs::file_size(p, ec);
+  return ec ? UINT64_MAX : n;
+}
 
 // Writes the image's files under out_dir. `progress(bytes)` after each chunk; stops (false, no error) on `cancel`.
 template <typename Progress>
@@ -322,13 +328,21 @@ Paths MakePaths(const std::string& sd) {
   p.game_dir = p.sd + LAUNCHER_GAME_DIR;
   p.game_root = p.game_dir + "game_root";
   p.game_nro = p.game_dir + "mirrorsedge-nx.nro";
+#ifdef __SWITCH__
+  p.nand_dir = "nand:/mirrorsedge-nx/";  // main mounts the user partition as nand:
+#else
+  p.nand_dir = p.sd + "_nand/mirrorsedge-nx/";  // a folder stands in for it
+#endif
+  p.nand_root = p.nand_dir + "game_root";
   return p;
 }
 
 Installed CheckInstalled(const Paths& p) {
   Installed i;
-  i.xex = CheckXexFile(p.game_root + "/default.xex");
-  i.has_tdgame = IsDir(p.game_root + "/TdGame");
+  i.on_nand = IsDir(p.nand_root + "/TdGame");
+  const std::string& root = i.on_nand ? p.nand_root : p.game_root;
+  i.xex = CheckXexFile(root + "/default.xex");
+  i.has_tdgame = IsDir(root + "/TdGame");
   return i;
 }
 
@@ -423,7 +437,101 @@ void Install::Start(const Paths& p, const Source& s) {
   cancel_ = false, ok_ = false, finished_ = false;
   done_bytes_ = 0, total_bytes_ = s.bytes;
   SetCurrent("");
+  move_ = false;
   thread_ = std::thread(&Install::Run, this, p, s);
+}
+
+void Install::StartMove(const Paths& p, bool to_nand) {
+  if (thread_.joinable()) thread_.join();
+  cancel_ = false, ok_ = false, finished_ = false, move_ = true;
+  done_bytes_ = 0, total_bytes_ = 0;
+  SetCurrent("");
+  thread_ = std::thread([this, p, to_nand] {
+    std::string msg;
+    const bool ok = Move(p, to_nand, &msg);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      message_ = msg;
+    }
+    ok_ = ok;
+    finished_ = true;
+  });
+}
+
+bool Install::Move(const Paths& p, bool to_nand, std::string* msg) {
+  const std::string& from = to_nand ? p.game_root : p.nand_root;
+  const std::string& to = to_nand ? p.nand_root : p.game_root;
+  const std::string there_name = to_nand ? "in system memory" : "on the SD card";  // where the files go
+  const std::string here_name = to_nand ? "on the SD card" : "in system memory";   // where they are
+  std::error_code ec;
+  if (IsDir(to) && !KeepOld(to, msg)) return false;  // an SD game_root left beside the NAND one: game_root.old
+  const std::string partial = to + ".partial";
+  std::vector<std::pair<std::string, uint64_t>> files;  // path inside game_root, size
+  uint64_t total = 0, done = 0;                          // done: copied by an earlier, stopped move
+  for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    const uint64_t n = it->file_size(ec);
+    // Not fs::relative: it goes through canonical(), which fails on the Switch's sdmc: / nand: paths (an empty name).
+    std::string rel = it->path().generic_string().substr(from.size() + 1);
+    total += n;
+    if (FileBytes(partial + "/" + rel) == n) done += n;
+    files.emplace_back(std::move(rel), n);
+  }
+  if (ec || files.empty()) {
+    *msg = "Can't read the game files " + here_name + " (" + from + ").";
+    return false;
+  }
+  total_bytes_ = total, done_bytes_ = done;
+  fs::create_directories(partial, ec);
+  const uint64_t keep = to_nand ? 2ull << 30 : 64ull << 20;  // system memory: room for saves, updates, games
+  const uint64_t free = FreeBytes(to_nand ? p.nand_dir : p.game_dir);
+  if (free == UINT64_MAX ? to_nand : free < total - done + keep) {
+    char b[240];
+    std::snprintf(b, sizeof(b), "Not enough room %s: the game needs %.1f GB%s; %.1f GB is free.",
+                  there_name.c_str(), double(total - done) / 1e9,
+                  to_nand ? " and 2 GB stays free for the system" : "", free == UINT64_MAX ? 0.0 : double(free) / 1e9);
+    *msg = b;
+    return false;
+  }
+  std::vector<char> buf(1 << 20);
+  for (const auto& [rel, n] : files) {
+    const std::string out_path = partial + "/" + rel;
+    if (FileBytes(out_path) == n) continue;
+    SetCurrent(rel);
+    fs::create_directories(fs::path(out_path).parent_path(), ec);
+    FILE* in = std::fopen((from + "/" + rel).c_str(), "rb");
+    FILE* out = in ? std::fopen(out_path.c_str(), "wb") : nullptr;
+    bool ok = in && out;
+    while (ok && !cancel_) {
+      const size_t got = std::fread(buf.data(), 1, buf.size(), in);
+      if (got == 0) break;
+      ok = std::fwrite(buf.data(), 1, got, out) == got;
+      done_bytes_ += got;
+    }
+    ok = ok && !std::ferror(in);
+    if (in) std::fclose(in);
+    if (out && std::fclose(out) != 0) ok = false;
+    if (cancel_) {
+      std::remove(out_path.c_str());
+      *msg = "Stopped. The game still runs " + here_name + "; moving again goes on from where it stopped.";
+      return false;
+    }
+    if (!ok || FileBytes(out_path) != n) {
+      std::remove(out_path.c_str());
+      *msg = "Couldn't copy " + rel + " " + there_name + ". The game still runs " + here_name + ".";
+      return false;
+    }
+  }
+  SetCurrent("");
+  fs::rename(partial, to, ec);
+  if (ec) {
+    *msg = "Couldn't rename game_root.partial " + there_name + ". The game still runs " + here_name + ".";
+    return false;
+  }
+  fs::remove_all(from, ec);
+  *msg = ec ? "The game files are " + there_name + " now; deleting the copy " + here_name + " failed (" + from + ")."
+            : "The game files are " + there_name + " now, and the copy " + here_name + " is deleted.";
+  return true;
 }
 
 std::string Install::current() const {
@@ -441,7 +549,11 @@ void Install::SetCurrent(const std::string& name) {
 
 void Install::Run(Paths p, Source s) {
   std::string msg;
-  const bool ok = s.kind == Source::kImage ? FromImage(p, s, &msg) : FromFolder(p, s, &msg);
+  bool ok = false;
+  if (IsDir(p.nand_root))  // the game would go on using that one
+    msg = "The game files are in system memory: move them to the SD card first (Move to SD card), then set up again.";
+  else
+    ok = s.kind == Source::kImage ? FromImage(p, s, &msg) : FromFolder(p, s, &msg);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     message_ = msg;

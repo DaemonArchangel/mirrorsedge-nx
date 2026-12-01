@@ -49,6 +49,9 @@ void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur
 #include <rex/ui/window.h>
 //#include <rex/discord_rpc.h>
 #include <cstdlib>
+#if REX_PLATFORM_SWITCH
+#include <switch.h>
+#endif
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -341,6 +344,19 @@ public:
         // The player's settings file. Not renut.toml: the test builds' full one, left on an SD card, would override
         // every built-in setting.
         paths.config_path = rex::filesystem::GetExecutableFolder() / "mirrorsedge.toml";
+#endif
+#if REX_PLATFORM_SWITCH
+        // mirrorsedge-nx (2026-11-30): the launcher can move game_root into system memory (the user partition,
+        // nand:/mirrorsedge-nx/game_root); that copy wins when it is there.
+        if (paths.game_data_root.empty()) {
+            if (FsFileSystem bis; R_SUCCEEDED(fsOpenBisFileSystem(&bis, FsBisPartitionId_User, "")) &&
+                                  fsdevMountDevice("nand", bis) >= 0) {
+                std::error_code ec;
+                const std::filesystem::path nand = "nand:/mirrorsedge-nx/game_root";
+                if (std::filesystem::is_directory(nand / "TdGame", ec)) paths.game_data_root = nand;
+                else fsdevUnmountDevice("nand");
+            }
+        }
 #endif
         if (paths.game_data_root.empty()) {
             const auto folder = rex::filesystem::GetExecutableFolder();

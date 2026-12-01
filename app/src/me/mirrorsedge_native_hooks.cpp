@@ -293,26 +293,52 @@ REXCVAR_DEFINE_STRING(mirrorsedge_coalesced_sha1, "", "Mirror's Edge",
                       "disc's")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// 2026-11-30 (owner's friend: Disc Read Error after a game update: an edited Coalesced.ini from one package, a toml
+// without its checksum from another): the SHA-1 now comes from the Coalesced.ini on the card itself, so any ini runs
+// with any toml; mirrorsedge_coalesced_sha1 is used only when the file can't be read.
 void MirrorsEdgePatchCoalescedHash() {
-  const std::string hex = REXCVAR_GET(mirrorsedge_coalesced_sha1);
-  if (hex.empty()) return;
   static constexpr char kName[] = "..\\TdGame\\Config\\Xenon\\Cooked\\Coalesced.ini";
   constexpr uint32_t kHash = 0x8316002C;
   uint8_t* const hash = rex::system::kernel_state()->memory()->TranslateVirtual(kHash);
+  if (std::memcmp(hash - sizeof(kName), kName, sizeof(kName)) != 0) {
+    REXLOG_ERROR("[mirrorsedge] no Coalesced.ini entry at {:08X}: its checksum left as it is", kHash);
+    return;
+  }
+  // The game_root the game runs from: system memory's when the launcher moved it there (renut_app.h).
+  constexpr char kIni[] = "TdGame/Config/Xenon/Cooked/Coalesced.ini";
+  std::string path = std::string("nand:/mirrorsedge-nx/game_root/") + kIni;
+  FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) {
+    path = (rex::filesystem::GetExecutableFolder() / "game_root" / kIni).string();
+    f = std::fopen(path.c_str(), "rb");
+  }
+  if (f) {
+    sha1::SHA1 sha;
+    uint8_t buf[65536];
+    for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) sha.processBytes(buf, n);
+    const bool failed = std::ferror(f) != 0;
+    std::fclose(f);
+    if (!failed) {
+      sha.finalize(hash);
+      REXLOG_INFO("[mirrorsedge] Coalesced.ini SHA-1 in the game's table set from {}", path);
+      return;
+    }
+  }
+  const std::string hex = REXCVAR_GET(mirrorsedge_coalesced_sha1);
+  if (hex.empty()) return;
   uint8_t sha[20];
-  bool ok = hex.size() == 40 && std::memcmp(hash - sizeof(kName), kName, sizeof(kName)) == 0;
+  bool ok = hex.size() == 40;
   for (size_t i = 0; ok && i < 20; ++i) {
     unsigned v = 0;
     ok = std::sscanf(hex.c_str() + 2 * i, "%2x", &v) == 1;
     sha[i] = uint8_t(v);
   }
   if (!ok) {
-    REXLOG_ERROR("[mirrorsedge] mirrorsedge_coalesced_sha1: not 40 hex digits, or no Coalesced.ini entry at {:08X}",
-                 kHash);
+    REXLOG_ERROR("[mirrorsedge] mirrorsedge_coalesced_sha1: not 40 hex digits");
     return;
   }
   std::memcpy(hash, sha, 20);
-  REXLOG_INFO("[mirrorsedge] Coalesced.ini SHA-1 in the game's table set to {}", hex);
+  REXLOG_INFO("[mirrorsedge] Coalesced.ini SHA-1 in the game's table set to {} ({} not read)", hex, path);
 }
 
 // mirrorsedge-nx (2026-11-30, the owner: "replace ingame text about xbox 360 so it says Nintendo Switch"): the

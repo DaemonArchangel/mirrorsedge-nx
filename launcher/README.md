@@ -1,8 +1,8 @@
 # Mirror's Edge launcher
 
 A small Switch homebrew app that sets up the game's files and then starts `mirrorsedge-nx.nro`. It reads the
-player's own copy of the game: a disc image or an extracted disc. It updates itself and the game's NRO from this
-repository's releases.
+player's own copy of the game: a disc image or an extracted disc. It updates itself, the game's NRO and its shader
+library from this repository's releases.
 
 Its pictures are in `romfs/`, built into the NRO:
 - `background.jpg`: the right part of a screenshot of this port running (the city, no character).
@@ -52,7 +52,8 @@ says so.
 
 ## Game updates
 
-The same release carries the game's NRO and `manifest.txt` (`version <build>`, then `file <size> <name>` lines). When the
+The same release carries the game's NRO, its shader library (`banjo_shaders.mesp` and its `.idx`, about 520 MB) and
+`manifest.txt` (`version <build>`, then `file <size> <name>` lines, the shader library among them). When the
 menu opens, the launcher reads the manifest of the latest release, and Check for game updates becomes Update game when
 its build is not the one in `switch/mirrorsedge-nx/game_build.txt`. Each file is downloaded next to its old one
 (`.new`), checked for size (and an NRO for being one), and only when all are in do they replace the old ones. The game

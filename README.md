@@ -16,15 +16,17 @@ and `docs/mirrorsedge-notes.md` logs every fix and measurement.
 
 This repository holds no game files and no code generated from them. The one exception is the launcher's background, a
 screenshot of the port running (`launcher/romfs/background.jpg`). The releases hold the launcher
-(`mirrorsedge-launcher.nro`) and the game's NRO (`mirrorsedge-nx.nro`), which runs only on your own copy of the game:
-it carries none of the game's files.
+(`mirrorsedge-launcher.nro`), the game's NRO (`mirrorsedge-nx.nro`) and its shader library (`banjo_shaders.mesp` and
+its `.idx`: the game's shaders translated for the Switch's GPU). They run only on your own copy of the game: they don't
+carry the game's files (`default.xex`, `TdGame/`).
 
 ## Running it
 
 You need a Switch running Atmosphere and the Xbox 360 game's files (an extracted disc with `default.xex` and `TdGame/`).
 
-1. Extract the SD package to the root of the SD card. It holds `switch/mirrorsedge-nx/` with the NRO, `mirrorsedge.toml`
-   and the shader library (`banjo_shaders.mesp` and its `.idx`).
+1. Put the NRO, `mirrorsedge.toml` and the shader library (`banjo_shaders.mesp` and its `.idx`) in
+   `switch/mirrorsedge-nx/` on the SD card. All of them are in the latest release, and the launcher's Update game
+   downloads them there; the SD package (extracted to the root of the SD card) has them too.
 2. Copy the game's files into `switch/mirrorsedge-nx/game_root/`, so `game_root/default.xex` and `game_root/TdGame/`
    exist. Or let the launcher do it from your disc image or extracted disc, and start the game from it: get
    `mirrorsedge-launcher.nro` from the releases and see `launcher/README.md`.

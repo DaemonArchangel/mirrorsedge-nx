@@ -74,6 +74,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
       - name: Compile and validate renderer utility shaders
         run: python3 tools/me_validate_utility_shaders.py
+      - name: Verify shader dump collection and package/index round trip
+        run: |
+          python3 -m unittest discover -s tools -p test_me_gather_shader_dumps.py -v
+          bash -n tools/build_shader_library.sh
+          bash tools/me_shader_package_smoke.sh
   host-codegen:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

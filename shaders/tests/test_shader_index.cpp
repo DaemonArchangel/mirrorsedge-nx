@@ -7,7 +7,7 @@
 //     a damaged index and (with --other) another package's index are rejected.
 //   test_shader_index --time-full <package.mesp> | --time-index <package.mesp> <package.idx>
 //     load time and peak RSS of one load mode alone.
-#include "../../app/src/native/masseffect/masseffect_shader_library.h"
+#include "../../app/src/me/masseffect/masseffect_shader_library.h"
 
 #include <sys/resource.h>
 

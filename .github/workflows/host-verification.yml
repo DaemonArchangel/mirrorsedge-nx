@@ -56,3 +56,38 @@ jobs:
           name: mirrorsedge-launcher-nro
           path: launcher/mirrorsedge-launcher.nro
           if-no-files-found: error
+  build-inputs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test XEX revision preflight
+        run: |
+          python3 -m unittest discover -s tools -p test_me_xex_preflight.py -v
+          bash -n tools/me_build_host.sh tools/me_codegen.sh
+      - name: Install shader tools
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
+      - name: Compile and validate renderer utility shaders
+        run: python3 tools/me_validate_utility_shaders.py
+  host-codegen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 ninja-build cmake libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libvulkan-dev
+      - name: Build host ReXGlue
+        env:
+          CC: clang-18
+          CXX: clang++-18
+          JOBS: 2
+        run: |
+          bash tools/me_build_host.sh
+          sdk/out/linux-amd64/rexglue --version
+          sdk/out/linux-amd64/rexglue codegen --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rexglue-linux-host
+          path: sdk/out/linux-amd64/rexglue
+          if-no-files-found: error

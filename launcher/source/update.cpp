@@ -22,10 +22,10 @@
 namespace {
 
 constexpr const char* kLatest =
-    "https://github.com/etonedemid/mirrorsedge-nx/releases/latest/download/mirrorsedge-launcher.nro";
+    "https://github.com/DaemonArchangel/mirrorsedge-nx/releases/latest/download/mirrorsedge-launcher.nro";
 constexpr const char* kGameLatest =
-    "https://github.com/etonedemid/mirrorsedge-nx/releases/latest/download/manifest.txt";
-constexpr const char* kTagPath = "/releases/download/launcher-v";
+    "https://github.com/DaemonArchangel/mirrorsedge-nx/releases/latest/download/manifest.txt";
+constexpr const char* kTagPath = "https://github.com/DaemonArchangel/mirrorsedge-nx/releases/download/launcher-v";
 constexpr const char* kBuildFile = "game_build.txt";  // in the game's folder: the build there
 
 int Progress(void* p, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t);
@@ -260,7 +260,7 @@ void Update::RunCheck() {
   }
   if (r != CURLE_OK) return Fail(curl_easy_strerror(r));
   const size_t at = url.find(kTagPath);
-  if (at == std::string::npos) return Fail("unexpected answer from GitHub");
+  if (at != 0) return Fail("unexpected answer from GitHub");
   const size_t from = at + std::strlen(kTagPath), to = url.find('/', from);
   std::lock_guard<std::mutex> l(mutex_);
   version_ = url.substr(from, to == std::string::npos ? std::string::npos : to - from);
@@ -287,7 +287,7 @@ void Update::RunGameCheck() {
     if (code == 404) return Fail("no game build in the latest release");
     if (r != CURLE_OK) return Fail(curl_easy_strerror(r));
     const size_t slash = base.rfind('/');
-    if (base.find(kTagPath) == std::string::npos || slash == std::string::npos)
+    if (base.find(kTagPath) != 0 || slash == std::string::npos)
       return Fail("unexpected answer from GitHub");
     base.resize(slash + 1);
   }

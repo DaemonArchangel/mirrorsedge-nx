@@ -28,3 +28,31 @@ jobs:
         run: |
           make -C launcher linux
           python3 launcher/tests/xdvdfs_test.py
+      - name: Test launcher configuration merge
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Ilauncher/source launcher/tests/merge_test.cpp launcher/source/update.cpp -DLAUNCHER_VERSION='"1.4.0"' -lcurl -pthread -o /tmp/me-merge-test
+          /tmp/me-merge-test
+  swap-pacing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test bounded Swap timing statistics
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 -Iapp/src tools/checks/me_swap_pacing_test.cpp -o /tmp/me-swap-pacing
+          /tmp/me-swap-pacing
+  launcher-switch:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Switch launcher dependencies
+        run: dkp-pacman -Syu --noconfirm --needed switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-zlib
+      - name: Cross-compile launcher
+        run: |
+          make -C launcher -j2
+          test -s launcher/mirrorsedge-launcher.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirrorsedge-launcher-nro
+          path: launcher/mirrorsedge-launcher.nro
+          if-no-files-found: error

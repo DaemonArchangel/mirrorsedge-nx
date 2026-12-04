@@ -44,6 +44,7 @@
 #include "TinySHA1.hpp"
 #include "me/me_native_system.h"
 #include "me/me_verify.h"
+#include "me/me_swap_pacing.h"
 
 extern std::atomic<uint64_t> g_banjo_game_frames;  // katamari_keys.cpp
 
@@ -266,21 +267,25 @@ REX_HOOK_RAW(sub_82814DA8) {  // D3DDevice_Swap
   static uint64_t last_frames = 0;
   const auto now = std::chrono::steady_clock::now();
   // 2026-11-30 (30 fps pacing): Swaps more than 36 ms apart (a 30 fps frame that missed its refresh) and the longest.
-  static auto last_swap = now;
-  static uint32_t late = 0;
-  static double longest = 0;
-  const double gap = std::chrono::duration<double, std::milli>(now - last_swap).count();
+  static auto last_swap = std::chrono::steady_clock::time_point{};
+  static me::perf::SwapPacing pacing;
+  if (last_swap != std::chrono::steady_clock::time_point{}) {
+    const auto gap = std::chrono::duration_cast<std::chrono::microseconds>(now - last_swap).count();
+    if (gap >= 0) pacing.Add(static_cast<uint64_t>(gap));
+  }
   last_swap = now;
-  late += gap > 36.0;
-  longest = std::max(longest, gap);
   const double seconds = std::chrono::duration<double>(now - last).count();
   if (seconds >= 10.0) {
     REXLOG_INFO("[frames] {} game frames in {:.1f} s: {:.2f} fps; {} over 36 ms, longest {:.1f} ms",
-                frames - last_frames, seconds, double(frames - last_frames) / seconds, late, longest);
+                frames - last_frames, seconds, double(frames - last_frames) / seconds, pacing.over36, double(pacing.max_us) / 1000.0);
+    REXLOG_INFO("[me-pacing] swap samples {} p50 upper {:.3f} ms p95 upper {:.3f} ms p99 upper {:.3f} ms "
+                "over36 {} over50 {} over250 {} max {:.3f} ms",
+                pacing.count, double(pacing.PercentileUpperUs(50)) / 1000.0,
+                double(pacing.PercentileUpperUs(95)) / 1000.0, double(pacing.PercentileUpperUs(99)) / 1000.0,
+                pacing.over36, pacing.over50, pacing.overflow, double(pacing.max_us) / 1000.0);
     last = now;
     last_frames = frames;
-    late = 0;
-    longest = 0;
+    pacing = {};
   }
 }
 

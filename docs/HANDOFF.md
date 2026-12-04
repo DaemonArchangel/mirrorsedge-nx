@@ -23,3 +23,10 @@ Upstream docs/mirrorsedge-notes.md run 93: 21.3 fps standing at 1020/460/1600, ~
 - No fork build or stock-clock capture verified yet.
 - Host CI must pass; verify whether Actions are enabled on the fork.
 - Reproduce game build with authorized local input and pinned external NVK toolchain before publishing a profile NRO.
+
+## Batch 002
+- Batch 001 host verification run 47377785383: both jobs passed. Added C++ host test for launcher configuration merge and isolated release URLs to DaemonArchangel/mirrorsedge-nx; first redirect must match fork release prefix. No fork release published yet; use manual installation for development.
+- Added bounded Swap interval telemetry directly at the Mirror's Edge D3DDevice_Swap hook. Logs [me-pacing] every existing 10-second report: sample count, conservative upper bounds for p50/p95/p99 (1 ms bins), >36 ms, >50 ms, >250 ms, max. First Swap excluded; overflow percentiles use maximum as conservative upper bound. This is Swap cadence, not physical display presentation. Long loads/HOME pauses must be excluded by route selection. No per-frame dynamic allocation or new lock, no added GPU work. Host test covers threshold, reset, overflow and percentile semantics; full integration pending NRO build.
+- Added Switch launcher cross-build using devkitPro container and upload of launcher-only NRO. Toolchain currently rolling, not yet pinned; not a playable game artifact.
+- Upstream notes confirm the actual released renderer is the Mass Effect-derived native PM4-ring Vulkan/NVK path (masseffect_renderer_native=true in play config), not the generic reNut Direct3D backend. Preserve it and the original user's play config for first measurements; inherited built-in defaults alone do not enable native PM4. A deko3d-only build has no working game rendering.
+- Build inputs still missing: supported PAL XEX, external Horizon NVK static SDK from upstream's nfscarbon build, both patches under tools/nvk, host code generator and matching shader library. The base build docs are Katamari-oriented. Do not treat a successful launcher job as game compilation.

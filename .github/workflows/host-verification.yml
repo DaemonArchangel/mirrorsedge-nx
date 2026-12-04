@@ -63,7 +63,7 @@ jobs:
       - name: Test XEX revision preflight
         run: |
           python3 -m unittest discover -s tools -p test_me_xex_preflight.py -v
-          bash -n tools/me_build_host.sh tools/me_codegen.sh
+          bash -n tools/me_build_host.sh tools/me_codegen.sh tools/me_package_host.sh
           python3 -m unittest discover -s tools -p test_me_runtime_report.py -v
           cmake -DOUT=/tmp/me-ffmpeg-headers -P tools/checks/me_ffmpeg_headers_test.cmake
       - name: Install shader tools
@@ -86,10 +86,9 @@ jobs:
           JOBS: 2
         run: |
           bash tools/me_build_host.sh
-          sdk/out/linux-amd64/rexglue --version
-          sdk/out/linux-amd64/rexglue codegen --help
+          bash tools/me_package_host.sh
       - uses: actions/upload-artifact@v4
         with:
           name: rexglue-linux-host
-          path: sdk/out/linux-amd64/rexglue
+          path: out/host-package/rexglue-linux-amd64.tar.gz
           if-no-files-found: error

@@ -288,6 +288,22 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
+
+# Asset-free link smoke test for the fork's actual static NVK archive.
+# This is not a game and does not exercise the recompiled guest.
+option(ME_NVK_LINK_PROBE "Link a small Horizon NVK verification NRO" OFF)
+if(ME_NVK_LINK_PROBE)
+    if(NOT REXGLUE_PLATFORM_SWITCH OR NOT REXGLUE_SWITCH_NVK)
+        message(FATAL_ERROR "ME_NVK_LINK_PROBE requires Switch with NVK")
+    endif()
+    add_executable(me_nvk_link_probe
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/checks/me_nvk_link_probe.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/switch_elf_stubs.c")
+    target_link_libraries(me_nvk_link_probe PRIVATE rex::nvk Vulkan::Headers)
+    rexglue_switch_add_nro(me_nvk_link_probe
+        NAME "ME NX NVK link probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
+endif()
+
 if(NOT REXGLUE_PLATFORM_SWITCH)
     # Host tools. Code generation runs on the PC; a Switch build compiles its
     # output.

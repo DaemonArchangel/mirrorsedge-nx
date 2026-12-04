@@ -22,6 +22,8 @@ if [[ -d "$ROOT/app/generated" ]] && find "$ROOT/app/generated" -mindepth 1 -max
     exit 1
 fi
 mkdir -p "$ROOT/out"
+# Never accept an image dump left by an older codegen invocation.
+rm -f "$ROOT/out/renut_image.bin"
 (
     cd "$ROOT/app"
     REXGLUE_DUMP_IMAGE="$ROOT/out/renut_image.bin" "$REXGLUE" codegen renut_manifest.toml --ignore-stamp

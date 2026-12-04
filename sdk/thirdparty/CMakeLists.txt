@@ -436,6 +436,32 @@ set(FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg")
 set(FFMPEG_OVERLAY_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg-overlay")
 set(FFMPEG_OVERLAY_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg-overlay")
 file(MAKE_DIRECTORY "${FFMPEG_OVERLAY_BUILD_DIR}/libavcodec")
+# The Xenia FFmpeg fork tracks platform configurations, but config.h,
+# avconfig.h and ffversion.h are ignored upstream-generated files.
+# Generate them for the target into the build tree, not into vendored sources.
+if(REXGLUE_PLATFORM_SWITCH)
+    set(_ffmpeg_platform switch)
+elseif(ANDROID)
+    set(_ffmpeg_platform android)
+elseif(WIN32)
+    set(_ffmpeg_platform windows)
+elseif(APPLE)
+    set(_ffmpeg_platform macos)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_ffmpeg_platform linux)
+else()
+    message(FATAL_ERROR "No vendored FFmpeg config for ${CMAKE_SYSTEM_NAME}")
+endif()
+if(IS_ARM64)
+    set(_ffmpeg_arch aarch64)
+elseif(IS_X86_64)
+    set(_ffmpeg_arch x86_64)
+else()
+    message(FATAL_ERROR "No vendored FFmpeg config for ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+include("${FFMPEG_OVERLAY_SRC_DIR}/prepare_headers.cmake")
+rex_prepare_ffmpeg_headers("${FFMPEG_DIR}" "${FFMPEG_OVERLAY_BUILD_DIR}" "${_ffmpeg_platform}" "${_ffmpeg_arch}")
+
 configure_file(
   "${FFMPEG_OVERLAY_SRC_DIR}/codec_list.c" "${FFMPEG_OVERLAY_BUILD_DIR}/libavcodec/codec_list.c"
   COPYONLY
@@ -575,6 +601,8 @@ if(IS_ARM64)
     )
 endif()
 
+target_include_directories(libavutil BEFORE PUBLIC
+    $<BUILD_INTERFACE:${FFMPEG_OVERLAY_BUILD_DIR}>)
 target_include_directories(libavutil
     PUBLIC
         $<BUILD_INTERFACE:${FFMPEG_DIR}>

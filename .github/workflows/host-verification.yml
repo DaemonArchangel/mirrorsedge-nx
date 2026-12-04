@@ -65,6 +65,7 @@ jobs:
           python3 -m unittest discover -s tools -p test_me_xex_preflight.py -v
           bash -n tools/me_build_host.sh tools/me_codegen.sh
           python3 -m unittest discover -s tools -p test_me_runtime_report.py -v
+          cmake -DOUT=/tmp/me-ffmpeg-headers -P tools/checks/me_ffmpeg_headers_test.cmake
       - name: Install shader tools
         run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
       - name: Compile and validate renderer utility shaders

@@ -13,3 +13,10 @@ The Switch build links a static NVK (Mesa's Vulkan driver for NVIDIA, with a Hor
 Hunk line numbers are those of the Switch Mesa tree. Each changed object was rebuilt with that tree's
 `builddir-switch/compile_commands.json` and replaced in libvulkan.a (`aarch64-none-elf-ar r`, then ranlib);
 docs/mirrorsedge-notes.md has the details.
+
+## Fork build (batch 005)
+Run `bash tools/nvk/build_me_nvk.sh --prepare-only` to check all patches on fresh pinned sources without Docker, or `bash tools/nvk/build_me_nvk.sh --build` to build using Carbon's upstream Docker/Rust recipe. Use a new NVK_WORK_DIR for each attempt. No game data required.
+
+Pinned source candidates: Kaays/nfscarbon-nx 280c6fef716b4f565b311a847eeccbdc88cde8dd and danfromtico/mesa-switch 1a8c1a66d6fd8d65f10107c4627ffc3606ba5631. The former explicitly identifies the latter as its dependency; the exact Carbon checkout used in the original Mirror's Edge builds is not recorded. Patch applicability and hardware equivalence remain to be verified.
+
+The SDK output is out/me-nvk/carbon/out/mesa-sdk. The script checks AArch64 objects, required block-linear symbol, dependencies, and records archive hashes, source commits and Docker image ID. The Docker base image/package versions are not pinned; reproducibility is source-level only. CI has separate patch and build jobs, not an NRO link or console test. Keep driver/source notices and provide corresponding source for distributed binaries under applicable licenses.

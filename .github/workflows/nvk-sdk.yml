@@ -1,0 +1,31 @@
+name: Horizon NVK SDK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/nvk/**'
+      - '.github/workflows/nvk-sdk.yml'
+permissions:
+  contents: read
+jobs:
+  prepare-patches:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct pinned driver source
+        run: bash tools/nvk/build_me_nvk.sh --prepare-only
+  build-nvk:
+    needs: prepare-patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build patched Horizon NVK
+        run: bash tools/nvk/build_me_nvk.sh --build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: me-nvk-sdk
+          path: out/me-nvk/carbon/out/mesa-sdk/
+          if-no-files-found: error
+          retention-days: 7

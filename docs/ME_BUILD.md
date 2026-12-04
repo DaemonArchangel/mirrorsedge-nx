@@ -22,7 +22,7 @@ Use the original upstream game-specific settings as the baseline, not the generi
 ```sh
 BUILD_DIR="$PWD/app/out/switch-nvk" NVK_SDK=/absolute/path/to/mesa-sdk bash tools/build_switch.sh 4
 ```
-This is a candidate invocation, not a confirmed successful full build. The original app CMake also includes inherited reNut tools and GCC 16 early-register-allocation settings; CI's NVK toolchain used GCC 15.2.0. Check compatibility and do not silently reuse stale PGO data. No driver-stub-only build is suitable for the native PM4 path.
+This is a candidate invocation, not a confirmed successful full build. The original app CMake includes inherited reNut tools and an early-register-allocation workaround. GCC introduced -mearly-ra in version 14; the app now checks that the compiler accepts -mearly-ra=none, and host CI cross-compiles an asset-free C/C++ probe with the pinned devkitA64 toolchain. CI's NVK toolchain used GCC 15.2.0; accepting compiler flags does not establish equivalent code generation or driver ABI compatibility. Do not silently reuse stale PGO data. No driver-stub-only build is suitable for the native PM4 path.
 
 ## 5. Baseline testing
 Use the stock console clock policy, no sys-clk/horizon-oc or Reverse-NX overrides; use full-memory title takeover and the unedited game config. Check the SD-side overrides in mirrorsedge.toml: banjo_gpu_boost=false, masseffect_renderer_native=true, banjo_renderer="emulated" (upstream native PM4 path). Do not simply use the inherited defaults to infer actual renderer selection. See HANDOFF.md for measurement routes and logging controls. Keep original upstream files for a comparison baseline, and preserve saves. No 30 FPS result claimed yet.

@@ -47,6 +47,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Switch launcher dependencies
         run: bash tools/me_switch_packages.sh switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-zlib
+      - name: Verify devkitA64 game compiler baseline
+        run: bash tools/me_switch_compiler_check.sh
       - name: Cross-compile launcher
         run: |
           make -C launcher -j2
@@ -63,7 +65,9 @@ jobs:
       - name: Test XEX revision preflight
         run: |
           python3 -m unittest discover -s tools -p test_me_xex_preflight.py -v
-          bash -n tools/me_build_host.sh tools/me_codegen.sh tools/me_package_host.sh tools/me_switch_packages.sh
+          for script in tools/me_build_host.sh tools/me_codegen.sh tools/me_package_host.sh tools/me_switch_packages.sh tools/build_switch.sh tools/me_switch_compiler_check.sh; do
+            bash -n "$script"
+          done
           python3 -m unittest discover -s tools -p test_me_runtime_report.py -v
           cmake -DOUT=/tmp/me-ffmpeg-headers -P tools/checks/me_ffmpeg_headers_test.cmake
       - name: Install shader tools

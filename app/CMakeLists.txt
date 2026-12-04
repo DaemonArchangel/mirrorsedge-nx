@@ -35,6 +35,13 @@ option(BANJO_SWITCH_DIAG_CENSUS "Switch: compile in the renderer's diagnostic ce
 # (Set on the renderer's targets below, where they exist: a directory-wide definition recompiled the generated game
 # code, ~1,000 files, for a definition it never reads.)
 if(REXGLUE_PLATFORM_SWITCH AND NOT BANJO_SWITCH_EARLY_RA)
+    # Introduced in GCC 14, not 16. Do not silently re-enable the pass
+    # if a different devkitA64 compiler rejects the workaround.
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("-mearly-ra=none" ME_SWITCH_HAS_EARLY_RA_NONE)
+    if(NOT ME_SWITCH_HAS_EARLY_RA_NONE)
+        message(FATAL_ERROR "devkitA64 does not accept -mearly-ra=none; use a supported toolchain. BANJO_SWITCH_EARLY_RA=ON is for explicit diagnostic builds only.")
+    endif()
     add_compile_options(-mearly-ra=none)
     add_link_options(-mearly-ra=none)
 endif()

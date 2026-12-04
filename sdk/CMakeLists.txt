@@ -304,6 +304,20 @@ if(ME_NVK_LINK_PROBE)
         NAME "ME NX NVK link probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
 endif()
 
+# Asset-free physical GPU submission/readback test (execution requires hardware).
+option(ME_NVK_EXECUTION_PROBE "Build a Horizon NVK GPU execution probe" OFF)
+if(ME_NVK_EXECUTION_PROBE)
+    if(NOT REXGLUE_PLATFORM_SWITCH OR NOT REXGLUE_SWITCH_NVK)
+        message(FATAL_ERROR "ME_NVK_EXECUTION_PROBE requires Switch with NVK")
+    endif()
+    add_executable(me_nvk_execution_probe
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/checks/me_nvk_execution_probe.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/switch_elf_stubs.c")
+    target_link_libraries(me_nvk_execution_probe PRIVATE rex::nvk Vulkan::Headers)
+    rexglue_switch_add_nro(me_nvk_execution_probe
+        NAME "ME NX NVK execution probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
+endif()
+
 # Exercise the same whole-archive runtime, Xenos plugin and startup objects
 # as a game consumer, without generated code or a guest executable.
 option(ME_RUNTIME_LINK_PROBE "Link a full Horizon SDK consumer verification NRO" OFF)

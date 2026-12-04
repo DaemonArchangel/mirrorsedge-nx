@@ -74,6 +74,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
       - name: Compile and validate renderer utility shaders
         run: python3 tools/me_validate_utility_shaders.py
+      - name: Check native PM4 register writes (scalar and SIMDe NEON)
+        run: |
+          for mode in scalar neon; do
+            flags=()
+            if [ "$mode" = neon ]; then flags=(-DME_PM4_TEST_NEON -Isdk/thirdparty/simde -Isdk/include); fi
+            g++ -std=c++20 -O2 -g -fsanitize=undefined -fno-sanitize-recover=undefined -Iapp/src/me "${flags[@]}" tools/checks/me_pm4_runs_test.cpp -o "/tmp/me-pm4-$mode"
+            "/tmp/me-pm4-$mode"
+          done
       - name: Verify shader dump collection and package/index round trip
         run: |
           python3 -m unittest discover -s tools -p test_me_gather_shader_dumps.py -v

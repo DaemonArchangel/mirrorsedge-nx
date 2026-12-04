@@ -9,8 +9,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) || defined(ME_PM4_TEST_NEON)
 #include "me_platform_compat.h"  // banjo-nx: NEON on aarch64, SIMDe elsewhere
 #endif
 
@@ -38,23 +39,29 @@ inline RunChange ApplyRunReference(uint32_t* run, uint32_t index, uint32_t count
 }
 
 // Same result from `guest` (count big-endian words, possibly unaligned).
-inline RunChange ApplyRunRaw(uint32_t* regs, uint32_t index, uint32_t count, const uint32_t* guest) {
+inline uint32_t ReadGuestRunWord(const uint8_t* guest, uint32_t offset) {
+  uint32_t value;
+  std::memcpy(&value, guest + size_t(offset) * 4, sizeof(value));
+  return __builtin_bswap32(value);
+}
+
+inline RunChange ApplyRunRaw(uint32_t* regs, uint32_t index, uint32_t count, const uint8_t* guest) {
   // One range [from, to) of registers; true if any word changed.
   const auto range = [&](uint32_t from, uint32_t to) {
     bool changed = false;
     uint32_t r = from;
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) || defined(ME_PM4_TEST_NEON)
     uint32x4_t difference = vdupq_n_u32(0);
     for (; r + 4 <= to; r += 4) {
       const uint32x4_t incoming =
-          vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(vld1q_u32(guest + (r - index)))));
+          vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(guest + size_t(r - index) * 4)));
       difference = vorrq_u32(difference, veorq_u32(incoming, vld1q_u32(regs + r)));
       vst1q_u32(regs + r, incoming);
     }
     changed = vmaxvq_u32(difference) != 0;
 #endif
     for (; r < to; ++r) {
-      const uint32_t v = __builtin_bswap32(guest[r - index]);
+      const uint32_t v = ReadGuestRunWord(guest, r - index);
       if (regs[r] != v) {
         regs[r] = v;
         changed = true;

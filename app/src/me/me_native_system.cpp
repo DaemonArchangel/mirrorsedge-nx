@@ -1737,7 +1737,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
 
   // banjo_ring_state_run: WriteRegister over a run below the constants that meets none of its special registers (so
   // only the stores and the framing generation are left). False: the caller goes word by word.
-  bool StateRunRaw(uint32_t index, uint32_t count, const uint32_t* guest) {
+  bool StateRunRaw(uint32_t index, uint32_t count, const uint8_t* guest) {
     static const bool key = REXCVAR_GET(banjo_ring_state_run);
     const uint64_t end = uint64_t(index) + count;
     if (!key || !REXCVAR_GET(masseffect_native_fast_registers) || end > 0x4000) return false;
@@ -1748,7 +1748,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
     uint32_t* regs = registers_.data();
     bool framing = false;
     for (uint32_t i = 0; i < count; ++i) {
-      const uint32_t r = index + i, v = __builtin_bswap32(guest[i]);
+      const uint32_t r = index + i, v = ReadGuestRunWord(guest, i);
       if (regs[r] != v) {
         framing |= IsViewportRegister(r);
         regs[r] = v;
@@ -1764,19 +1764,20 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
 
   // The count guest words (big-endian, as the Reader sees them) at the reader position, if they are contiguous in
   // memory (indirect buffers never wrap; the ring only at its end).
-  static const uint32_t* ContiguousWords(const Reader& data, uint32_t count) {
+  static const uint8_t* ContiguousWords(const Reader& data, uint32_t count) {
     if (data.mask && uint64_t(data.pos) + count > uint64_t(data.mask) + 1) return nullptr;
-    return reinterpret_cast<const uint32_t*>(data.base + size_t(data.pos) * 4);
+    return reinterpret_cast<const uint8_t*>(data.base + size_t(data.pos) * 4);
   }
 
   // WriteConstantRun over guest words (big-endian) in memory: the constant/fetch range (0x4000-0x48BF) is compared and
   // stored four words at a time; each generation is bumped once if any word of its part changed. Outside that range
   // (or with the fast path off) every word goes through WriteRegister as before.
-  void WriteConstantRunRaw(uint32_t index, uint32_t count, const uint32_t* guest) {
+  void WriteConstantRunRaw(uint32_t index, uint32_t count, const uint8_t* guest) {
+    if (!count) return;
     if (!REXCVAR_GET(masseffect_native_fast_registers) || index < 0x4000 ||
         uint64_t(index) + count > uint64_t(kRegFetchLast) + 1) {
       if (StateRunRaw(index, count, guest)) return;
-      for (uint32_t i = 0; i < count; ++i) WriteRegister(index + i, __builtin_bswap32(guest[i]));
+      for (uint32_t i = 0; i < count; ++i) WriteRegister(index + i, ReadGuestRunWord(guest, i));
       return;
     }
     uint32_t* regs = registers_.data();
@@ -1786,27 +1787,28 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       --check_pm4_;
       before.assign(regs + index, regs + index + count);
     }
-    __builtin_prefetch(guest + count);
-    __builtin_prefetch(guest + count + 16);
+    // Only prefetch within the validated run, never beyond its byte extent.
+    if (count > 16) __builtin_prefetch(guest + 64);
     if (split_on_) dirty_.MarkRange(index, count);  // banjo_ring_decoder
-    const RunChange change = ApplyRunRaw(regs, index, count, guest);
-    if (change.vs) ++gen_constants_vs_;
-    if (change.ps) ++gen_constants_ps_;
-    if (change.fetch) ++gen_fetch_;
+    RunChange change = ApplyRunRaw(regs, index, count, guest);
     if (check) {  // the original loop on the saved words
       std::vector<uint32_t> expected(before);
       uint32_t i = 0;
       const RunChange want = ApplyRunReference(expected.data(), index, count,
-                                               [&] { return __builtin_bswap32(guest[i++]); });
+                                               [&] { return ReadGuestRunWord(guest, i++); });
       if (!(want == change) || !std::equal(expected.begin(), expected.end(), regs + index)) {
         ::me::native::VerifyDifference();
         REXLOG_ERROR("[native] DIFFERENCE: fast PM4 register run (index {:04X} count {}): generations vs {}/{} ps {}/{} "
                      "fetch {}/{} or values differ; the old path from now on", index, count, change.vs, want.vs, change.ps,
                      want.ps, change.fetch, want.fetch);
         pm4_fast_ = false;
-        for (uint32_t k = 0; k < count; ++k) regs[index + k] = __builtin_bswap32(guest[k]);
+        std::copy(expected.begin(), expected.end(), regs + index);
+        change = want;
       }
     }
+    if (change.vs) ++gen_constants_vs_;
+    if (change.ps) ++gen_constants_ps_;
+    if (change.fetch) ++gen_fetch_;
   }
 
   // WriteConstantRun over host-order words (banjo_direct_state's records): each part of the constant/fetch range
@@ -2510,7 +2512,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
         type0_single_ += single;
         if (single) {
           for (uint32_t i = 0; i < count; ++i) WriteRegister(index, data.Read());
-        } else if (const uint32_t* words = pm4_fast_ ? ContiguousWords(data, count) : nullptr) {
+        } else if (const uint8_t* words = pm4_fast_ ? ContiguousWords(data, count) : nullptr) {
           WriteConstantRunRaw(index, count, words);
         } else {
           WriteConstantRun(index, count, [&] { return data.Read(); });
@@ -2852,7 +2854,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
       case xenos::PM4_SET_SHADER_CONSTANTS: {
         if (words < 1) break;
         const uint32_t index = data.Read() & 0xFFFF;
-        if (const uint32_t* raw = pm4_fast_ ? ContiguousWords(data, words - 1) : nullptr) {
+        if (const uint8_t* raw = pm4_fast_ ? ContiguousWords(data, words - 1) : nullptr) {
           WriteConstantRunRaw(index, words - 1, raw);
         } else {
           WriteConstantRun(index, words - 1, [&] { return data.Read(); });
@@ -2870,7 +2872,7 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
           const uint32_t index = base + (type_index & 0x7FF);
           uint32_t i = 0;
           if (pm4_fast_) {
-            WriteConstantRunRaw(index, n, reinterpret_cast<const uint32_t*>(src));
+            WriteConstantRunRaw(index, n, src);
           } else {
             WriteConstantRun(index, n, [&] { return rex::memory::load_and_swap<uint32_t>(src + size_t(i++) * 4); });
           }

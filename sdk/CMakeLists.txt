@@ -318,6 +318,33 @@ if(ME_NVK_EXECUTION_PROBE)
         NAME "ME NX NVK execution probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
 endif()
 
+# Asset-free offscreen graphics draw and exact pixel readback.
+option(ME_NVK_GRAPHICS_PROBE "Build an NVK graphics execution probe" OFF)
+if(ME_NVK_GRAPHICS_PROBE)
+    if(NOT REXGLUE_PLATFORM_SWITCH OR NOT REXGLUE_SWITCH_NVK)
+        message(FATAL_ERROR "ME_NVK_GRAPHICS_PROBE requires Switch with NVK")
+    endif()
+    find_program(ME_PROBE_GLSLANG glslangValidator REQUIRED)
+    find_program(ME_PROBE_SPIRV_VAL spirv-val REQUIRED)
+    set(_probe_src "${CMAKE_CURRENT_SOURCE_DIR}/../tools/checks")
+    set(_probe_gen "${CMAKE_CURRENT_BINARY_DIR}/me-probe-shaders")
+    foreach(_stage vert frag)
+        add_custom_command(OUTPUT "${_probe_gen}/me_probe_${_stage}.inc"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_probe_gen}"
+            COMMAND "${ME_PROBE_GLSLANG}" -V --target-env vulkan1.0 -o "${_probe_gen}/me_probe_${_stage}.spv" "${_probe_src}/me_probe.${_stage}"
+            COMMAND "${ME_PROBE_SPIRV_VAL}" --target-env vulkan1.0 "${_probe_gen}/me_probe_${_stage}.spv"
+            COMMAND "${ME_PROBE_GLSLANG}" -V --target-env vulkan1.0 -x -o "${_probe_gen}/me_probe_${_stage}.inc" "${_probe_src}/me_probe.${_stage}"
+            DEPENDS "${_probe_src}/me_probe.${_stage}" VERBATIM)
+    endforeach()
+    add_executable(me_nvk_graphics_probe "${_probe_src}/me_nvk_graphics_probe.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/switch_elf_stubs.c"
+        "${_probe_gen}/me_probe_vert.inc" "${_probe_gen}/me_probe_frag.inc")
+    target_include_directories(me_nvk_graphics_probe PRIVATE "${_probe_gen}")
+    target_link_libraries(me_nvk_graphics_probe PRIVATE rex::nvk Vulkan::Headers)
+    rexglue_switch_add_nro(me_nvk_graphics_probe
+        NAME "ME NX NVK graphics probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
+endif()
+
 # Exercise the same whole-archive runtime, Xenos plugin and startup objects
 # as a game consumer, without generated code or a guest executable.
 option(ME_RUNTIME_LINK_PROBE "Link a full Horizon SDK consumer verification NRO" OFF)

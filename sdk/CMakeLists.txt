@@ -304,6 +304,23 @@ if(ME_NVK_LINK_PROBE)
         NAME "ME NX NVK link probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
 endif()
 
+# Exercise the same whole-archive runtime, Xenos plugin and startup objects
+# as a game consumer, without generated code or a guest executable.
+option(ME_RUNTIME_LINK_PROBE "Link a full Horizon SDK consumer verification NRO" OFF)
+if(ME_RUNTIME_LINK_PROBE)
+    if(NOT REXGLUE_PLATFORM_SWITCH OR NOT REXGLUE_SWITCH_NVK)
+        message(FATAL_ERROR "ME_RUNTIME_LINK_PROBE requires Switch with NVK")
+    endif()
+    set(REXGLUE_SHARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/ui")
+    add_executable(me_runtime_link_probe
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/checks/me_runtime_link_probe.cpp")
+    rexglue_configure_target(me_runtime_link_probe GPU_PLUGINS xenos)
+    target_link_options(me_runtime_link_probe PRIVATE
+        "LINKER:-Map=${CMAKE_CURRENT_BINARY_DIR}/me_runtime_link_probe.map")
+    rexglue_switch_add_nro(me_runtime_link_probe
+        NAME "ME NX runtime link probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
+endif()
+
 if(NOT REXGLUE_PLATFORM_SWITCH)
     # Host tools. Code generation runs on the PC; a Switch build compiles its
     # output.

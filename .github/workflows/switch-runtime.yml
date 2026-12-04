@@ -5,6 +5,9 @@ on:
     paths:
       - 'sdk/**'
       - 'tools/switch/**'
+      - 'tools/checks/me_nvk_link_probe.cpp'
+      - 'tools/checks/me_runtime_link_probe.cpp'
+      - 'tools/me_switch_compiler_check.sh'
       - 'tools/me_switch_packages.sh'
       - '.github/workflows/switch-runtime.yml'
 permissions:
@@ -41,11 +44,14 @@ jobs:
           cmake -S sdk -B out/switch-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/switch/cmake/switch-devkitA64.cmake" \
             -DREXGLUE_SWITCH_NVK=ON -DREXGLUE_SWITCH_NVK_SDK="$PWD/out/verified-nvk" \
-            -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF -DME_NVK_LINK_PROBE=ON
-          cmake --build out/switch-sdk --target rexruntime rexgpu-xenos rexglue_switch_startup me_nvk_link_probe --parallel 2
+            -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF -DME_NVK_LINK_PROBE=ON -DME_RUNTIME_LINK_PROBE=ON
+          cmake --build out/switch-sdk --target rexruntime rexgpu-xenos rexglue_switch_startup me_nvk_link_probe me_runtime_link_probe --parallel 2
           test -s out/switch-sdk/out/librexruntime.a
           test -s out/switch-sdk/out/librexgpu-xenos.a
           test -s out/switch-sdk/out/me_nvk_link_probe.nro
+          test -s out/switch-sdk/out/me_runtime_link_probe.nro
+          test -s out/switch-sdk/me_runtime_link_probe.map
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h out/switch-sdk/out/me_runtime_link_probe
       - uses: actions/upload-artifact@v4
         with:
           name: switch-runtime-static
@@ -53,4 +59,6 @@ jobs:
             out/switch-sdk/out/librexruntime.a
             out/switch-sdk/out/librexgpu-xenos.a
             out/switch-sdk/out/me_nvk_link_probe.nro
+            out/switch-sdk/out/me_runtime_link_probe.nro
+            out/switch-sdk/me_runtime_link_probe.map
           if-no-files-found: error

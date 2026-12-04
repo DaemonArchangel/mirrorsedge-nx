@@ -1,0 +1,30 @@
+name: Host verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stock-profile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify stock-clock default and profile analysis
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          config = tomllib.loads(pathlib.Path("app/katamari_switch_defaults.toml").read_text())
+          assert config["banjo_gpu_boost"] is False
+          PY
+          python3 -m unittest discover -s tools -p test_me_stock_report.py -v
+  launcher-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev zlib1g-dev libcurl4-openssl-dev
+      - name: Build launcher and verify synthetic disc extraction
+        run: |
+          make -C launcher linux
+          python3 launcher/tests/xdvdfs_test.py

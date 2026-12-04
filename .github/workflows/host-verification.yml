@@ -42,11 +42,11 @@ jobs:
           /tmp/me-swap-pacing
   launcher-switch:
     runs-on: ubuntu-latest
-    container: devkitpro/devkita64:latest
+    container: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
     steps:
       - uses: actions/checkout@v4
       - name: Install Switch launcher dependencies
-        run: dkp-pacman -Syu --noconfirm --needed switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-zlib
+        run: bash tools/me_switch_packages.sh switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-zlib
       - name: Cross-compile launcher
         run: |
           make -C launcher -j2
@@ -63,7 +63,7 @@ jobs:
       - name: Test XEX revision preflight
         run: |
           python3 -m unittest discover -s tools -p test_me_xex_preflight.py -v
-          bash -n tools/me_build_host.sh tools/me_codegen.sh tools/me_package_host.sh
+          bash -n tools/me_build_host.sh tools/me_codegen.sh tools/me_package_host.sh tools/me_switch_packages.sh
           python3 -m unittest discover -s tools -p test_me_runtime_report.py -v
           cmake -DOUT=/tmp/me-ffmpeg-headers -P tools/checks/me_ffmpeg_headers_test.cmake
       - name: Install shader tools
@@ -78,11 +78,11 @@ jobs:
       - name: Install host toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 ninja-build cmake libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libfribidi-dev libthai-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev libwayland-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libvulkan-dev
+          sudo apt-get install -y clang-19 g++-14 ninja-build cmake libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libfribidi-dev libthai-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev libwayland-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libvulkan-dev
       - name: Build host ReXGlue
         env:
-          CC: clang-18
-          CXX: clang++-18
+          CC: clang-19
+          CXX: clang++-19
           JOBS: 2
         run: |
           bash tools/me_build_host.sh

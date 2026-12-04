@@ -1,0 +1,51 @@
+name: Switch runtime verification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sdk/**'
+      - 'tools/switch/**'
+      - 'tools/me_switch_packages.sh'
+      - '.github/workflows/switch-runtime.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime-switch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download previously verified patched NVK SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: me-nvk-sdk
+          path: out/verified-nvk
+          run-id: 47385881317
+          github-token: ${{ github.token }}
+      - name: Verify SDK archive hashes
+        run: |
+          cd out/verified-nvk
+          sha256sum -c SHA256SUMS
+          cat compiler-version.txt
+          /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc --version
+      - name: Install host build utilities if absent
+        run: |
+          if ! command -v ninja || ! command -v cmake || ! command -v python3; then
+            apt-get update
+            apt-get install -y cmake ninja-build python3
+          fi
+      - name: Configure and compile Switch SDK runtime
+        run: |
+          cmake -S sdk -B out/switch-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/switch/cmake/switch-devkitA64.cmake" \
+            -DREXGLUE_SWITCH_NVK=ON -DREXGLUE_SWITCH_NVK_SDK="$PWD/out/verified-nvk" \
+            -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF
+          cmake --build out/switch-sdk --target rexruntime rexglue_switch_startup --parallel 2
+          test -s out/switch-sdk/out/librexruntime.a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-runtime-static
+          path: out/switch-sdk/out/librexruntime.a
+          if-no-files-found: error

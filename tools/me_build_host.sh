@@ -9,6 +9,9 @@ case "$(uname -m)" in
     aarch64|arm64) ARCH_FLAG=-march=armv8-a ;;
     *) echo "Unsupported Linux host architecture: $(uname -m)" >&2; exit 1 ;;
 esac
+# Fail immediately when the host C++ library cannot provide required C++23 APIs.
+printf '#include <expected>\n#include <bit>\nint main(){ std::expected<int,int> x=1; return *x-1; }\n' |
+    "${CXX:-clang++}" -std=c++23 "$ARCH_FLAG" -x c++ -fsyntax-only -
 cmake -S "$ROOT/sdk" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_C_COMPILER=${CC:-clang}" "-DCMAKE_CXX_COMPILER=${CXX:-clang++}" \
     "-DCMAKE_C_FLAGS=$ARCH_FLAG" "-DCMAKE_CXX_FLAGS=$ARCH_FLAG" \

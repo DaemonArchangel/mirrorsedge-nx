@@ -2,11 +2,10 @@
 
 Mirror's Edge (Xbox 360, 2008) recompiled to run natively on a Nintendo Switch as homebrew.
 
-I recommend 1683/998/2333 for maximum smoothness (YES OC RAM IT'S IMPORTANT)
-
-MOVING TO SYSTEM NAND IS **HIGHLY RECOMMENDED**
-
-PAL region
+**Fork objective: stable 30 FPS at stock clocks on the original Nintendo Switch (Horizon/Atmosphere).**
+No required overclock or NAND installation. The original upstream port recommended 1683/998/2333 MHz and NAND;
+that is historical guidance, not the fork's target. Supported disc: PAL Xbox 360. Independent fork game builds and
+hardware performance are not yet verified. See [development handoff](docs/HANDOFF.md).
 
 <img width="1280" height="720" alt="2026113015522400-A6B5C464EA1419F6369E48D9CFA23E77" src="https://github.com/user-attachments/assets/14e8a8f5-88b9-46f3-bafe-d477eef936a4" />
 
@@ -15,7 +14,7 @@ It's built on renut_nx_ultimate_base (katamari-nx with reNut's renderer). The Mi
 and `docs/mirrorsedge-notes.md` logs every fix and measurement.
 
 This repository holds no game files and no code generated from them. The one exception is the launcher's background, a
-screenshot of the port running (`launcher/romfs/background.jpg`). The releases hold the launcher
+screenshot of the port running (`launcher/romfs/background.jpg`). The original upstream releases hold the launcher
 (`mirrorsedge-launcher.nro`), the game's NRO (`mirrorsedge-nx.nro`) and its shader library (`banjo_shaders.mesp` and
 its `.idx`: the game's shaders translated for the Switch's GPU). They run only on your own copy of the game: they don't
 carry the game's files (`default.xex`, `TdGame/`).
@@ -25,8 +24,8 @@ carry the game's files (`default.xex`, `TdGame/`).
 You need a Switch running Atmosphere and the Xbox 360 game's files (an extracted disc with `default.xex` and `TdGame/`).
 
 1. Put the NRO, `mirrorsedge.toml` and the shader library (`banjo_shaders.mesp` and its `.idx`) in
-   `switch/mirrorsedge-nx/` on the SD card. All of them are in the latest release, and the launcher's Update game
-   downloads them there; the SD package (extracted to the root of the SD card) has them too.
+   `switch/mirrorsedge-nx/` on the SD card. The upstream release packages include these files. The fork has not published a full game release yet;
+   its launcher will check the fork's releases, not upstream's.
 2. Copy the game's files into `switch/mirrorsedge-nx/game_root/`, so `game_root/default.xex` and `game_root/TdGame/`
    exist. Or let the launcher do it from your disc image or extracted disc, and start the game from it: get
    `mirrorsedge-launcher.nro` from the releases and see `launcher/README.md`.
@@ -41,7 +40,7 @@ CC0 glyphs). Both are applied as the game runs; the game files are not changed. 
 instead of the Xbox 360 pad when `switch_pad.dds` is next to the NRO: `tools/me_switch_pad.py` makes it from a photo
 of a Switch, and the releases carry one.
 
-## Performance
+## Historical upstream performance (not stock-clock results)
 
 Measured at the start of each chapter in handheld mode, with horizon-oc at CPU 1224 MHz, GPU 614 MHz and RAM 2333 MHz,
 and HDR and dynamic shadows cut in a locally edited Coalesced.ini:
@@ -65,8 +64,10 @@ GPU is the limit.
 
 ## Building
 
-`docs/building.md` covers the toolchain and the steps. Point `app/assets` at the folder with `default.xex`. The Switch
-build used for the numbers above is `ninja -C app/out/switch-pgo-use` (PGO and LTO, profile in `pgo-inplace/`).
+The [fork build guide](docs/ME_BUILD.md) describes our verified tools and remaining inputs. `docs/building.md`
+contains inherited base/Katamari details and `docs/mirrorsedge-notes.md` records upstream game-specific work.
+The upstream Switch build used for the numbers above is `ninja -C app/out/switch-pgo-use` (PGO and LTO, profile in
+`pgo-inplace/`). Those profiles are not assumed valid for modified builds.
 
 ## License
 

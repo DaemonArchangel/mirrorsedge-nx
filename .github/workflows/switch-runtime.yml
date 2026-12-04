@@ -42,13 +42,15 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/switch/cmake/switch-devkitA64.cmake" \
             -DREXGLUE_SWITCH_NVK=ON -DREXGLUE_SWITCH_NVK_SDK="$PWD/out/verified-nvk" \
             -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF -DME_NVK_LINK_PROBE=ON
-          cmake --build out/switch-sdk --target rexruntime rexglue_switch_startup me_nvk_link_probe --parallel 2
+          cmake --build out/switch-sdk --target rexruntime rexgpu-xenos rexglue_switch_startup me_nvk_link_probe --parallel 2
           test -s out/switch-sdk/out/librexruntime.a
+          test -s out/switch-sdk/out/librexgpu-xenos.a
           test -s out/switch-sdk/out/me_nvk_link_probe.nro
       - uses: actions/upload-artifact@v4
         with:
           name: switch-runtime-static
           path: |
             out/switch-sdk/out/librexruntime.a
+            out/switch-sdk/out/librexgpu-xenos.a
             out/switch-sdk/out/me_nvk_link_probe.nro
           if-no-files-found: error

@@ -334,11 +334,12 @@ message(STATUS "  Tracy: ${REXGLUE_ENABLE_TRACY}")
 message(STATUS "  Perf Counters: ${REXGLUE_ENABLE_PERF_COUNTERS}")
 message(STATUS "===========================================")
 
-# SDK install/export rules (skipped when consumed as a subdirectory)
-if(PROJECT_IS_TOP_LEVEL)
+# Host-only SDK install/export rules. The Horizon build has no host CLI
+# or rexcodegen target, and uses a static runtime directly from the source tree.
+if(PROJECT_IS_TOP_LEVEL AND NOT REXGLUE_PLATFORM_SWITCH)
     include(cmake/rexglue_devenv.cmake)
     include(cmake/rexglue_install.cmake)
-else()
+elseif(NOT PROJECT_IS_TOP_LEVEL)
     # When consumed via add_subdirectory(), provide the same interface as find_package().
     # This sets REXGLUE_SHARE_DIR and makes rexglue_configure_target() available.
     set(REXGLUE_SHARE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/ui" PARENT_SCOPE)

@@ -1,0 +1,28 @@
+# Mirror's Edge NX: fork build path
+Status after batch 010: the host toolchain and patched NVK archive compile in CI. Horizon runtime/link probe and full game build are not yet verified.
+
+## 1. Verified asset-free artifacts
+- Host CLI and shared libraries: [Host verification run 47391256779](https://github.com/DaemonArchangel/mirrorsedge-nx/actions/runs/47391256779), artifact rexglue-linux-host. Unpack the tar.gz and keep the CLI next to its shared libs. Ubuntu 24.04 x86-64-v2, Clang 19 / GCC 14 libraries.
+- Patched NVK archive: [NVK SDK run 47385881317](https://github.com/DaemonArchangel/mirrorsedge-nx/actions/runs/47385881317), artifact me-nvk-sdk. Extract and run sha256sum -c SHA256SUMS in the extracted directory. It contains lib/libvulkan.a and dependency archives. See tools/nvk/README.md for rebuilding. CI artifacts expire.
+- Switch launcher: host verification artifact mirrorsedge-launcher-nro. This is not the game NRO.
+
+## 2. Local game code generation
+Use your own supported PAL disc extraction with app/assets/default.xex. Title ID 45410850, media ID 426CA5A2, version 0.0.0.3. Metadata checking is not proof of exact executable identity; a verified hash is still desirable.
+On Linux:
+```sh
+REXGLUE=/absolute/path/to/rexglue/rexglue bash tools/me_codegen.sh
+```
+The wrapper refuses stale generated code, checks the executable metadata, regenerates the image, and runs post_codegen. Keep game data and generated code local, out of git and public CI.
+
+## 3. Game shader library
+The native PM4 renderer uses banjo_shaders.mesp and its .idx file next to the NRO. These are distinct from the 30 utility shaders validated in CI. Follow the harvesting and translation notes in docs/mirrorsedge-notes.md (initial shader library section) and tools/build_shader_library.sh. Matching shader library is required for the native renderer; CI has not rebuilt it from game data.
+
+## 4. Switch build (not yet verified end-to-end)
+Use the original upstream game-specific settings as the baseline, not the generic Katamari instructions. Use a matching devkitA64/libnx installation, Ninja, CMake, Python, glslangValidator and the inherited renderer's host tools. The current wrapper takes an absolute NVK SDK path:
+```sh
+BUILD_DIR="$PWD/app/out/switch-nvk" NVK_SDK=/absolute/path/to/mesa-sdk bash tools/build_switch.sh 4
+```
+This is a candidate invocation, not a confirmed successful full build. The original app CMake also includes inherited reNut tools and GCC 16 early-register-allocation settings; CI's NVK toolchain used GCC 15.2.0. Check compatibility and do not silently reuse stale PGO data. No driver-stub-only build is suitable for the native PM4 path.
+
+## 5. Baseline testing
+Use the stock console clock policy, no sys-clk/horizon-oc or Reverse-NX overrides; use full-memory title takeover and the unedited game config. Check the SD-side overrides in mirrorsedge.toml: banjo_gpu_boost=false, masseffect_renderer_native=true, banjo_renderer="emulated" (upstream native PM4 path). Do not simply use the inherited defaults to infer actual renderer selection. See HANDOFF.md for measurement routes and logging controls. Keep original upstream files for a comparison baseline, and preserve saves. No 30 FPS result claimed yet.

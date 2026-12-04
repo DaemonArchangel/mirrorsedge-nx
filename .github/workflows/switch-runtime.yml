@@ -9,6 +9,8 @@ on:
       - 'tools/checks/me_nvk_execution_probe.cpp'
       - 'tools/checks/me_nvk_graphics_probe.cpp'
       - 'tools/checks/me_probe.*'
+      - 'tools/checks/me_pm4_runs_test.cpp'
+      - 'app/src/me/me_pm4_runs.h'
       - 'tools/checks/me_runtime_link_probe.cpp'
       - 'tools/me_switch_compiler_check.sh'
       - 'tools/me_switch_packages.sh'
@@ -47,14 +49,15 @@ jobs:
           cmake -S sdk -B out/switch-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/switch/cmake/switch-devkitA64.cmake" \
             -DREXGLUE_SWITCH_NVK=ON -DREXGLUE_SWITCH_NVK_SDK="$PWD/out/verified-nvk" \
-            -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF -DME_NVK_LINK_PROBE=ON -DME_RUNTIME_LINK_PROBE=ON -DME_NVK_EXECUTION_PROBE=ON -DME_NVK_GRAPHICS_PROBE=ON
-          cmake --build out/switch-sdk --target rexruntime rexgpu-xenos rexglue_switch_startup me_nvk_link_probe me_runtime_link_probe me_nvk_execution_probe me_nvk_graphics_probe --parallel 2
+            -DREXGLUE_OUTPUT_IN_BUILD=ON -DREXGLUE_BUILD_TESTS=OFF -DME_NVK_LINK_PROBE=ON -DME_RUNTIME_LINK_PROBE=ON -DME_NVK_EXECUTION_PROBE=ON -DME_NVK_GRAPHICS_PROBE=ON -DME_PM4_NATIVE_PROBE=ON
+          cmake --build out/switch-sdk --target rexruntime rexgpu-xenos rexglue_switch_startup me_nvk_link_probe me_runtime_link_probe me_nvk_execution_probe me_nvk_graphics_probe me_pm4_native_probe --parallel 2
           test -s out/switch-sdk/out/librexruntime.a
           test -s out/switch-sdk/out/librexgpu-xenos.a
           test -s out/switch-sdk/out/me_nvk_link_probe.nro
           test -s out/switch-sdk/out/me_runtime_link_probe.nro
           test -s out/switch-sdk/out/me_nvk_execution_probe.nro
           test -s out/switch-sdk/out/me_nvk_graphics_probe.nro
+          test -s out/switch-sdk/out/me_pm4_native_probe.nro
           test -s out/switch-sdk/me_runtime_link_probe.map
           /opt/devkitpro/devkitA64/bin/aarch64-none-elf-readelf -h out/switch-sdk/out/me_runtime_link_probe
       - uses: actions/upload-artifact@v4
@@ -67,5 +70,6 @@ jobs:
             out/switch-sdk/out/me_runtime_link_probe.nro
             out/switch-sdk/out/me_nvk_execution_probe.nro
             out/switch-sdk/out/me_nvk_graphics_probe.nro
+            out/switch-sdk/out/me_pm4_native_probe.nro
             out/switch-sdk/me_runtime_link_probe.map
           if-no-files-found: error

@@ -345,6 +345,23 @@ if(ME_NVK_GRAPHICS_PROBE)
         NAME "ME NX NVK graphics probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
 endif()
 
+# The production PM4 run helper on real Cortex-A57 NEON, not SIMDe.
+option(ME_PM4_NATIVE_PROBE "Build native PM4 differential test NRO" OFF)
+if(ME_PM4_NATIVE_PROBE)
+    if(NOT REXGLUE_PLATFORM_SWITCH)
+        message(FATAL_ERROR "ME_PM4_NATIVE_PROBE requires Switch")
+    endif()
+    add_executable(me_pm4_native_probe
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/checks/me_pm4_runs_test.cpp")
+    target_include_directories(me_pm4_native_probe PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/me")
+    target_compile_features(me_pm4_native_probe PRIVATE cxx_std_23)
+    target_compile_options(me_pm4_native_probe PRIVATE -O2 -mearly-ra=none -mno-outline-atomics)
+    target_link_libraries(me_pm4_native_probe PRIVATE nx m)
+    rexglue_switch_add_nro(me_pm4_native_probe
+        NAME "ME NX native PM4 probe" AUTHOR "Mirror's Edge NX contributors" VERSION "0.1.0")
+endif()
+
 # Exercise the same whole-archive runtime, Xenos plugin and startup objects
 # as a game consumer, without generated code or a guest executable.
 option(ME_RUNTIME_LINK_PROBE "Link a full Horizon SDK consumer verification NRO" OFF)

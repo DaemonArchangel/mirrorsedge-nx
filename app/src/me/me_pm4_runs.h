@@ -4,15 +4,20 @@
 // from the guest's big-endian words in memory, four registers at a time with NEON (byte swap, compare, store). Both leave
 // the same register values and report which generation group (VS constants 0x4000-0x43FF, PS constants 0x4400-0x47FF,
 // fetch constants 0x4800-0x48BF) had at least one word change. Used by the ring thread behind
-// masseffect_native_pm4_fast and by tests/cpu/test_native_pm4_runs.cpp.
+// masseffect_native_pm4_fast and by tools/checks/me_pm4_runs_test.cpp.
 #pragma once
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 
-#if defined(__ARM_NEON) || defined(ME_PM4_TEST_NEON)
-#include "me_platform_compat.h"  // banjo-nx: NEON on aarch64, SIMDe elsewhere
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif defined(ME_PM4_TEST_NEON)
+#ifndef SIMDE_ENABLE_NATIVE_ALIASES
+#define SIMDE_ENABLE_NATIVE_ALIASES
+#endif
+#include <simde/arm/neon.h>
 #endif
 
 namespace me::native {

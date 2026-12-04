@@ -5,10 +5,17 @@
 #include <cstdlib>
 #include <random>
 #include <vector>
+#ifdef __SWITCH__
+#include <switch.h>
+#include <chrono>
+#ifndef __ARM_NEON
+#error Native PM4 probe requires real ARM NEON
+#endif
+#endif
 
 using namespace me::native;
 
-int main() {
+static int RunTests(FILE* log) {
     std::mt19937 rng(0x4d45);
     constexpr uint32_t first = 0x4000, end = 0x48c0;
     std::vector<uint32_t> original(end + 4), actual, expected;
@@ -35,9 +42,15 @@ int main() {
         if (!(got == want) || actual != expected) {
             std::fprintf(stderr, "Mismatch index=%x count=%u alignment=%u mode=%u\n",
                          index, count, align, mode);
-            std::exit(1);
+            if (log) {
+                std::fprintf(log, "FAIL index=%x count=%u alignment=%u mode=%u\n",
+                             index, count, align, mode);
+                std::fflush(log);
+            }
+            return false;
         }
         ++cases;
+        return true;
     };
     for (unsigned align = 0; align < 4; ++align)
         for (unsigned mode = 0; mode < 4; ++mode) {
@@ -46,14 +59,55 @@ int main() {
                     const int index = int(boundary) + delta;
                     if (index < int(first) || index > int(end)) continue;
                     for (uint32_t count = 0; count <= 17 && index + count <= end; ++count)
-                        check(index, count, align, mode);
+                        if (!check(index, count, align, mode)) return 1;
                 }
             }
-            check(first, end - first, align, mode);
+            if (!check(first, end - first, align, mode)) return 1;
             for (unsigned k = 0; k < 100; ++k) {
                 const uint32_t index = first + rng() % (end - first);
-                check(index, rng() % (end - index + 1), align, mode);
+                if (!check(index, rng() % (end - index + 1), align, mode)) return 1;
             }
         }
     std::printf("PM4 run differential: %u cases, no mismatches\n", cases);
+    if (log) std::fprintf(log, "PM4 run differential: %u cases, no mismatches\n", cases);
+    return 0;
+}
+
+int main() {
+#ifdef __SWITCH__
+    consoleInit(nullptr);
+    FILE* log = std::fopen("sdmc:/switch/me-pm4-native.log", "w");
+    std::puts("Mirror's Edge NX: native NEON PM4 regression");
+    if (log) {
+        std::fputs("Native ARM NEON; Cortex-A57 build flags; no clock changes requested\n", log);
+        std::fflush(log);
+    }
+    consoleUpdate(nullptr);
+    const auto start = std::chrono::steady_clock::now();
+    const int rc = RunTests(log);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    std::printf("%s; suite duration %lld ms (not game performance)\n", rc ? "FAIL" : "PASS",
+                static_cast<long long>(ms));
+    if (log) {
+        std::fprintf(log, "%s; suite duration %lld ms (not game performance)\n", rc ? "FAIL" : "PASS",
+                     static_cast<long long>(ms));
+        std::fclose(log);
+    } else {
+        std::puts("Unable to open SD log; report console result.");
+    }
+    std::puts("Press + to exit.");
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    PadState pad;
+    padInitializeDefault(&pad);
+    while (appletMainLoop()) {
+        padUpdate(&pad);
+        if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
+        consoleUpdate(nullptr);
+    }
+    consoleExit(nullptr);
+    return rc;
+#else
+    return RunTests(nullptr);
+#endif
 }
